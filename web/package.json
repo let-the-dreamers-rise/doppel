@@ -1,0 +1,7 @@
+{
+  "name": "doppel-web",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "esbuild src/app.js src/worker.js --bundle --minify --format=esm --loader:.json=json --outdir=dist", "test": "node test/parity.mjs" },
+  "dependencies": { "esbuild": "^0.28.2" }
+}

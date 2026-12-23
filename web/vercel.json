@@ -1,0 +1,5 @@
+{
+  "buildCommand": "npm run build && mkdir -p public && cp -r index.html styles.css dist sample-spine.dcm doppel_twin_ct.png public/",
+  "outputDirectory": "public",
+  "framework": null
+}

@@ -1,0 +1,23 @@
+[project]
+name = "doppel"
+version = "0.2.0"
+description = "CT scan to a spectrally matched multi-material phantom for four-toolhead printers"
+license = { text = "AGPL-3.0" }
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "xraydb", "pydicom"]
+
+[project.scripts]
+doppel = "doppel.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["doppel"]
+
+[project.optional-dependencies]
+dev = ["pytest", "scikit-image"]    # scikit-image: the twin CT
+
+[tool.pytest.ini_options]
+pythonpath = [".", "tests"]

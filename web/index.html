@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOPPEL: print a CT scan that scans the same</title>
+<meta name="description" content="DOPPEL turns a CT scan into a four-toolhead print that matches the patient at two X-ray energies. Runs in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%235ce1e6'/%3E%3Cpath d='M16 2a14 14 0 0 1 14 14H16z' fill='%23f59f00'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://cdn.fontshare.com" crossorigin>
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=clash-display@600&display=swap">
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#"><span class="mark"></span>DOPPEL</a>
+  <nav><a href="#demo" class="on">Try it</a><a href="#science">The science</a><a href="#print">Print it</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <p class="eyebrow">For the Snapmaker U1 · four toolheads · research phantoms</p>
+  <h1>Print the scan.<br><em>It scans back.</em></h1>
+  <p class="lede">Drop in a CT scan. DOPPEL mixes TPU, PLA, bone-like hydroxyapatite and radiopaque bismuth, line by line, so the print reads like the patient on a CT scanner. Not just at one tube voltage, but at 80 and 120 kVp. Nothing leaves your browser.</p>
+  <div class="ramp"><span>air</span><i></i><span>cortical bone</span></div>
+</section>
+
+<section id="demo" class="demo">
+  <aside class="panel">
+    <h2>Your scan</h2>
+    <p class="muted">CT slices as uncompressed DICOM: one file, or a whole folder. Nothing is uploaded.</p>
+    <label class="drop" id="drop"><input type="file" id="file" multiple aria-label="Choose DICOM files"><b>Drop a scan or a folder</b><span>or click to choose files</span></label>
+    <div class="row"><button class="ghost" id="sample">Sample spine</button><button class="ghost" id="folder">Open a folder</button><input type="file" id="dir" webkitdirectory hidden></div>
+    <div id="meta" class="meta" role="status"></div>
+    <ul id="notes" class="notes"></ul>
+
+    <h3>What to print</h3>
+    <div id="rangeRow" hidden>
+      <label>First slice <output id="fromOut"></output><input type="range" id="from" min="1" value="1"></label>
+      <label>Last slice <output id="toOut"></output><input type="range" id="to" min="1" value="1"></label>
+    </div>
+    <label id="slabRow">Printed thickness <output id="slabOut"></output><input type="range" id="slab" min="1" max="20" step="0.2" value="3"></label>
+    <p class="muted small">Drag on the scan to print only a region. <button class="link" id="whole" hidden>Use the whole body</button></p>
+
+    <div class="job" id="job" aria-live="polite">
+      <div class="facts"><div><b id="fSize">–</b><span>size, mm</span></div><div><b id="fTime">–</b><span>print time*</span></div><div><b id="fSwaps">–</b><span>tool changes</span></div></div>
+      <ul class="heads" id="heads"></ul>
+      <p id="verdict" class="verdict"></p>
+    </div>
+    <button class="cta" id="dl" disabled>Download U1 G-code</button>
+    <p class="fine">*Estimate, without heating and calibration. The G-code uses Snapmaker's own U1 start and tool-change code but hasn't run on a physical U1 yet: watch the first layers. Research software, not a medical device.</p>
+  </aside>
+
+  <div class="stage">
+    <div class="tabs" role="tablist">
+      <button class="tab on" role="tab" aria-selected="true" data-view="scan">Scan</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="tools">Toolhead plan</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="error">Error vs patient</button>
+    </div>
+    <div class="views">
+      <figure class="view on" id="v-scan"><div class="frame" id="frame"><canvas id="cScan"></canvas><div class="crop" id="crop" hidden><span id="cropTag"></span></div></div>
+        <figcaption><span>Patient CT, window −250 to 1,250 HU<span id="sliceTxt" hidden>. Slice <output id="sliceOut"></output></span></span><input type="range" id="slice" min="1" value="1" aria-label="Slice" hidden></figcaption></figure>
+      <figure class="view" id="v-tools"><canvas id="cTools"></canvas>
+        <ul class="legend" id="legend"></ul>
+        <figcaption><span>One toolhead per cell. Brightness is how much filament it gets. Layer <output id="layerOut">1</output></span><input type="range" id="layer" min="0" max="14" value="0" aria-label="Layer"></figcaption></figure>
+      <div class="view pair" id="v-error">
+        <div class="seg"><button class="chip on" data-kvp="0">80 kVp</button><button class="chip" data-kvp="1">120 kVp</button></div>
+        <figure><canvas id="cErrS"></canvas><figcaption>One filament, set to match 120 kVp</figcaption></figure>
+        <figure><canvas id="cErrD"></canvas><figcaption>DOPPEL</figcaption></figure>
+        <div class="cbar"><span>−200 HU</span><i></i><span>+200 HU</span></div>
+      </div>
+    </div>
+    <div class="tablewrap"><table class="stats" id="stats"><thead><tr><th>Region</th><th>Cells</th><th>One filament<br>bias · mean abs.</th><th>DOPPEL<br>bias · mean abs.</th></tr></thead><tbody></tbody></table></div>
+    <p class="muted small">Error of the planned print against the patient at the tube voltage picked under Error vs patient, for the slice on screen. It comes from the material model with the real toolhead plan and 0.5 mm scanner blur. It leaves out beam hardening, so one filament looks worse here than in the full CT simulation below.</p>
+  </div>
+</section>
+
+<section id="science" class="science">
+  <h2 class="big">Why one filament can't do it</h2>
+  <div class="cols">
+    <div>
+      <p>Every material has its own attenuation curve across X-ray energies. Tune one filament's fill to hit a voxel's CT number at 120 kVp, and the same voxel reads wrong at 80 kVp. Dual-energy and photon-counting scanners see that difference.</p>
+      <p>Cortical bone is worse. Calcium-filled filaments are too light: dense bone would need more than 100 % fill. Published printed phantoms miss it by about 150 HU with stone filament and 514 HU with calcium-doped filament. Our model gives −570 HU for one filament, the same size.</p>
+      <p>DOPPEL fits the whole curve. It uses the fewest filaments that stay within 20 HU of the patient at 80, 100, 120 and 140 kVp, with the rest of the voxel left as air. Muscle takes PLA alone; spongy bone takes PLA and hydroxyapatite. The U1 lays them with separate toolheads, so residue from a dense filler doesn't end up in the other filaments.</p>
+    </div>
+    <div class="nums">
+      <div><b>+61 → 0</b><span>HU, average offset in spongy bone at 80 kVp<br>one filament → DOPPEL</span></div>
+      <div><b>−570 → −23</b><span>HU, cortical bone at 120 kVp<br>(material model)</span></div>
+      <div><b>11 vs 10</b><span>HU, mean error in soft tissue at 80 kVp: no gain there over one filament</span></div>
+    </div>
+  </div>
+  <figure class="fig"><img src="doppel_twin_ct.png" alt="Error of one filament and DOPPEL against the patient across CT numbers, the toolhead plan, and simulated CT error maps of a spine slice." loading="lazy">
+    <figcaption>Simulated CT of a real spine slice (polychromatic projection, water beam-hardening correction, filtered back-projection), 3 mm printed slab. Material data: ICRU Report 46 tissues, Elam/NIST attenuation tables.</figcaption></figure>
+  <h3>What isn't validated yet</h3>
+  <ul class="limits">
+    <li>Nothing has been printed or scanned. Filament densities, TPU composition and scanner spectra are assumptions until coupons are measured.</li>
+    <li>The G-code passes a move-by-move check but hasn't run on a physical U1.</li>
+    <li>The twin CT is 2D with a simple scanner model: no scatter, no noise, no bow-tie filter.</li>
+  </ul>
+</section>
+
+<section id="print" class="print">
+  <h2 class="big">Print it on the U1</h2>
+  <ol class="steps">
+    <li><b>Load the toolheads.</b> T0 TPU 95A, T1 PLA, T2 hydroxyapatite-PLA (about 50 wt%), T3 bismuth-oxide-PLA (about 20 wt%). The U1's stock 0.4 mm hardened nozzles take the abrasive fills; go to 0.6 mm if they clog.</li>
+    <li><b>Calibrate first.</b> Print coupons at 10 to 100 % fill and scan them at the CT you'll use. Their numbers replace the model's assumed densities.</li>
+    <li><b>Export and print.</b> Download the G-code, look at it in your usual preview, and print. It starts with a solid base and primes every toolhead on a tower after each swap. Stay for the first layers.</li>
+  </ol>
+  <p class="muted">Open source. Python package and command line: <code>doppel make scan_folder -o phantom.gcode</code>.</p>
+</section>
+</main>
+<footer>DOPPEL · research phantom software, not a medical device · built for the Snapmaker U1 Innovation Fund. Start and end G-code from Snapmaker's U1 profile (Snapmaker/OrcaSlicer, AGPL-3.0). <a href="https://github.com/let-the-dreamers-rise/doppel">Source code (AGPL-3.0)</a></footer>
+<script type="module" src="dist/app.js"></script>
+</body>
+</html>
