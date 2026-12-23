@@ -119,3 +119,29 @@ footer { padding: 32px clamp(16px, 4vw, 56px); color: var(--muted); font-size: 1
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .view figcaption output { float: none; font-size: 13px; margin-left: 4px; color: var(--ink); }
 section[id], h2[id], h3[id], [id^="tab-"] { scroll-margin-top: 90px; }
+.tool { padding: 72px 0 0; border-top: 1px solid var(--line); }
+.tool .demo { padding-top: 12px; }
+.tool .panel h3:first-child { margin-top: 0; }
+.intro { max-width: 720px; color: #c8d2d1; margin: -12px 0 20px; }
+.drop.first { margin-top: 0; }
+.row.three { grid-template-columns: repeat(3, 1fr); }
+.ghost:disabled { opacity: .4; cursor: default; border-color: var(--line); }
+.ghost.wide { grid-column: 1 / -1; width: fit-content; margin: 0 auto; padding: 9px 18px; }
+.panel select { width: 100%; margin-top: 6px; }
+select, .stats input { background: #070b0d; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font: 500 14px "Satoshi", sans-serif; }
+.stats input { width: 100%; min-width: 78px; max-width: 120px; }
+.stats input::placeholder { color: #5f6d6d; }
+.stats input.bad { border-color: #ff8a8a; }
+.views.tight { min-height: 0; margin-top: 0; }
+.tapnote { margin: 0 0 12px; text-align: center; font-size: 14px; }
+.views figcaption { text-align: center; color: var(--muted); font-size: 13px; margin-top: 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.views figcaption input { max-width: 320px; }
+#pads { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#pads circle { fill: none; stroke: var(--xray); vector-effect: non-scaling-stroke; stroke-width: 2; }
+#couponFrame canvas { width: 100%; display: block; image-rendering: pixelated; }
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.trio figure { margin: 0; min-width: 0; }
+.trio canvas { width: 100%; display: block; image-rendering: pixelated; border-radius: 12px; }
+.trio .cbar { grid-column: 1 / -1; }
+@media (max-width: 720px) { .top { gap: 14px; } nav { overflow-x: auto; scrollbar-width: none; } nav a { white-space: nowrap; } }
+@media (max-width: 560px) { .trio { grid-template-columns: 1fr 1fr; } .trio figure:last-of-type { grid-column: 1 / -1; } .stats input { min-width: 64px; padding: 8px 6px; } }

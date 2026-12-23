@@ -1,9 +1,13 @@
-import { assemble, readDicom } from "./dicom.js";
-import { FILAMENTS, dither, errors, layerIndex, prepare, regionStats } from "./engine.js";
+import { checkDensities, fromText, readPads, toText } from "./calibrate.js";
+import { compare, toCSV } from "./compare.js";
+import { assemble, readDicom, writeDicom } from "./dicom.js";
+import { COUPON, FILAMENTS, dither, errors, layerIndex, predicted, prepare, regionStats, setDensity } from "./engine.js";
+import { VOLTAGES, densities, expectedHu } from "./solve.js";
 import { BED, FILAMENT_AREA, SETTINGS } from "./u1.js";
 
 const $ = (s) => document.querySelector(s);
 const COLORS = ["#e9e4d8", "#4c6ef5", "#f59f00", "#ff5c5c"];
+const PLAN_KVP = [80, 120];
 const PREVIEW_MM = 3;             // slab used for the on-screen plan of a series slice
 const FIRST_CROP_MM = 120;
 const state = { scan: null, crop: null, slice: 0, from: 0, to: 0, vol: null, d: null, err: null, kvp: 0, layer: 0, job: null };
@@ -64,6 +68,7 @@ function drawStats() {
   }));
 }
 
+let recompare = null, again = 0;
 // The on-screen plan covers the slice in view; the worker plans the whole print.
 function preview() {
   const { scan, slice, crop } = state;
@@ -73,13 +78,17 @@ function preview() {
   state.err = errors(state.vol.slices[0], state.d);
   state.layer = Math.min(state.layer, state.d.layers - 1);
   $("#layer").max = state.d.layers - 1; $("#layer").value = state.layer;
+  $("#saveDicom").disabled = false;
   drawTools(); drawError(); drawStats();
+  clearTimeout(again);
+  if (recompare) again = setTimeout(recompare, 400);       // the comparison follows the plan on screen
 }
 
 // A slice or region without tissue has no plan to show.
 function blankPlan() {
   state.d = state.err = null;
   for (const id of ["#cTools", "#cErrS", "#cErrD"]) paint($(id), 1, 1, () => [0, 0, 0]);
+  $("#saveDicom").disabled = true;
   $("#stats tbody").replaceChildren(); $("#layerOut").textContent = "–"; $("#layer").max = 0;
 }
 
@@ -94,7 +103,7 @@ function plan() {
     worker = new Worker("dist/worker.js", { type: "module" });
     worker.onmessage = ({ data }) => planned(data);
     worker.onerror = () => planned({ error: "The planner stopped. Try a smaller region or fewer slices." });
-    worker.postMessage({ slices: scan.slices.slice(from, to + 1), cols: scan.cols, rows: scan.rows, pixelMm: scan.pixelMm, sliceMm: single ? +$("#slab").value : scan.sliceMm, crop });
+    worker.postMessage({ slices: scan.slices.slice(from, to + 1), cols: scan.cols, rows: scan.rows, pixelMm: scan.pixelMm, sliceMm: single ? +$("#slab").value : scan.sliceMm, crop, density: used.density });
   }, 250);
 }
 
@@ -171,21 +180,30 @@ function syncRange() {
   $("#slabOut").textContent = `${(+$("#slab").value).toFixed(1)} mm`;
 }
 
-let request = 0;                    // only the latest load may show; a slow one that finishes late is dropped
-async function readFiles(files) {
-  files = files.filter((f) => !/(^|\/)(\.|DICOMDIR)/.test(f.webkitRelativePath || f.name));
-  if (!files.length) return;
-  const mine = ++request;
-  $("#meta").className = "meta"; $("#meta").textContent = files.length > 1 ? `Reading ${files.length} files…` : "Reading…";
+// Read files into one scan. Throws when no file is a CT slice.
+async function readScan(files, stale = () => false) {
   const slices = [], problems = [];
   for (const f of files) {
     try { slices.push(readDicom(await f.arrayBuffer())); } catch (e) { problems.push(e.message); }
-    if (mine !== request) return;
+    if (stale()) return null;
   }
-  if (!slices.length) { fail(files.length > 1 ? `None of these ${files.length} files is a CT slice this page can read. ${problems[0]}` : problems[0]); return; }
+  if (!slices.length) throw new Error(files.length > 1 ? `None of these ${files.length} files is a CT slice this page can read. ${problems[0]}` : problems[0]);
   const scan = assemble(slices);
   if (problems.length) scan.notes.push(`${problems.length} of ${files.length} files skipped: ${problems[0]}`);
-  open(scan, files.length > 1 ? files[0].webkitRelativePath?.split("/")[0] || "Your scan" : files[0].name);
+  return scan;
+}
+const usable = (files) => files.filter((f) => !/(^|\/)(\.|DICOMDIR)/.test(f.webkitRelativePath || f.name));
+
+let request = 0;                    // only the latest load may show; a slow one that finishes late is dropped
+async function readFiles(files) {
+  files = usable(files);
+  if (!files.length) return;
+  const mine = ++request;
+  $("#meta").className = "meta"; $("#meta").textContent = files.length > 1 ? `Reading ${files.length} files…` : "Reading…";
+  try {
+    const scan = await readScan(files, () => mine !== request);
+    if (scan) open(scan, files.length > 1 ? files[0].webkitRelativePath?.split("/")[0] || "Your scan" : files[0].name);
+  } catch (e) { if (mine === request) fail(e.message); }
 }
 
 // Files inside dropped folders.
@@ -261,14 +279,180 @@ const pick = (selector, act) => document.querySelectorAll(selector).forEach((b) 
 pick(".tab", (b) => document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + b.dataset.view)));
 pick(".chip", (b) => { state.kvp = +b.dataset.kvp; if (state.err) { drawError(); drawStats(); } });
 
-$("#dl").addEventListener("click", () => {
-  const a = el("a"), url = URL.createObjectURL(state.job);
-  a.href = url; a.download = "doppel-phantom.gcode"; a.click();
+function save(blob, name) {
+  const a = el("a"), url = URL.createObjectURL(blob);
+  a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+$("#dl").addEventListener("click", () => save(state.job, "doppel-phantom.gcode"));
+$("#saveDicom").addEventListener("click", () => {
+  const { d, kvp, scan } = state, volts = PLAN_KVP[kvp];
+  save(writeDicom({ hu: predicted(d, kvp), w: d.w, h: d.h, pixelMm: d.cell, sliceMm: scan.slices.length > 1 ? PREVIEW_MM : +$("#slab").value, kvp: volts, description: `DOPPEL predicted scan ${volts} kVp` }), `doppel-predicted-${volts}kvp.dcm`);
 });
 $("#legend").append(...FILAMENTS.map((f, k) => { const li = el("li"), i = el("i"); i.style.background = COLORS[k]; li.append(i, `T${f.tool} ${f.name}`); return li; }));
 
-const sections = ["demo", "science", "print"].map((id) => document.getElementById(id));
+// --- calibration: readings of the coupon, what they imply, and which one is in use ---
+const cal = { scan: null, slice: 0, taps: [], table: FILAMENTS.map(() => COUPON.fills.map(() => null)), kvp: 120 };
+const used = { density: null, file: null };
+const STORE = "doppel-calibration";
+const TAPS = ["T0 at 100% fill", "T3 at 100% fill", "T0 at 30% fill"];
+
+const readings = () => cal.table.flatMap((row, t) => row.map((hu, j) => [t, COUPON.fills[j], hu])).filter((r) => r[2] !== null);
+
+function drawPads() {
+  $("#padTable tbody").replaceChildren(...FILAMENTS.map((f, t) => {
+    const tr = el("tr");
+    tr.append(el("td", `T${f.tool} ${f.name}`), ...COUPON.fills.map((fill, j) => {
+      const td = el("td"), input = el("input"), hu = cal.table[t][j];
+      Object.assign(input, { type: "text", inputMode: "text", placeholder: expectedHu(t, fill, cal.kvp).toFixed(0), value: hu === null ? "" : Math.round(hu) });
+      input.setAttribute("aria-label", `T${f.tool} ${f.name} at ${100 * fill}% fill, HU`);
+      input.addEventListener("input", () => {
+        const text = input.value.trim().replace("−", "-").replace(",", "."), v = text === "" ? null : Number(text), ok = v === null || (Number.isFinite(v) && v >= -1100 && v <= 20000);
+        input.classList.toggle("bad", !ok);
+        cal.table[t][j] = ok ? v : null;
+        judge();
+      });
+      td.append(input);
+      return td;
+    }), el("td", "–", "density"));
+    return tr;
+  }));
+  judge();
+}
+
+// Show what the readings mean; the button is on only while they make sense.
+function judge() {
+  const list = readings(), v = $("#calVerdict"), cells = document.querySelectorAll("#padTable .density");
+  cells.forEach((c) => { c.textContent = "–"; });
+  for (const id of ["#calUse", "#calSave"]) $(id).disabled = true;
+  if (!list.length) { v.className = "verdict"; v.textContent = used.density ? "A calibration is in use." : "No readings yet."; return; }
+  const d = densities(list, cal.kvp);
+  d.forEach((x, t) => { if (list.some((r) => r[0] === t)) cells[t].textContent = `${(100 * x).toFixed(1)}%`; });
+  try { checkDensities(d); } catch (e) { v.className = "verdict bad"; v.textContent = e.message; return; }
+  const off = Math.max(...list.map(([t, fill, hu]) => Math.abs(hu - expectedHu(t, fill, cal.kvp, d[t]))));
+  v.className = "verdict ok"; v.textContent = `The readings fit within ${off.toFixed(0)} HU.${off > 40 ? " That is a lot: check the taps, or whether a nozzle clogged." : ""}`;
+  for (const id of ["#calUse", "#calSave"]) $(id).disabled = false;
+}
+
+function useCalibration(c) {
+  used.file = c; used.density = c && densities(c.readings, c.kvp);
+  setDensity(used.density);
+  try { c ? localStorage.setItem(STORE, toText(c)) : localStorage.removeItem(STORE); } catch { /* private mode: it lasts until the page closes */ }
+  $("#using").textContent = c ? `Using your calibration: ${FILAMENTS.map((f, t) => (c.readings.some((r) => r[0] === t) ? `T${f.tool} ${(100 * used.density[t]).toFixed(0)}%` : null)).filter(Boolean).join(", ")} of the built-in density.` : "";
+  $("#calClear").disabled = !c;
+  if (state.scan) update();
+}
+
+function showCalibration({ kvp, readings: list }) {
+  cal.kvp = kvp; $("#calKvp").value = kvp;
+  cal.table = FILAMENTS.map((_, t) => COUPON.fills.map((fill) => list.find((r) => r[0] === t && Math.abs(r[1] - fill) < 1e-6)?.[2] ?? null));
+  drawPads();
+}
+
+function drawCoupon() {
+  const { scan, slice, taps } = cal, hu = scan.slices[slice], ns = "http://www.w3.org/2000/svg";
+  paint($("#cCoupon"), scan.cols, scan.rows, (i) => { const g = ((hu[i] + 1000) / 2200) * 255; return [g, g, g]; });
+  const svg = $("#pads"); svg.setAttribute("viewBox", `0 0 ${scan.cols} ${scan.rows}`);
+  const ring = ([x, y, r]) => { const c = document.createElementNS(ns, "circle"); c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", r); return c; };
+  svg.replaceChildren(...taps.map(([x, y]) => ring([x, y, 1.5 / scan.pixelMm])));
+  $("#tapNote").textContent = taps.length < 3 ? `Tap the middle of ${TAPS[taps.length]} (${taps.length + 1} of 3).` : "All twelve pads are read. Check that each ring sits inside its pad.";
+  if (taps.length < 3) return;
+  try {
+    const pads = readPads({ hu, w: scan.cols, h: scan.rows, pixelMm: scan.pixelMm }, taps);
+    svg.replaceChildren(...pads.map((p) => ring([p.x, p.y, p.r])));
+    for (const p of pads) cal.table[p.t][COUPON.fills.indexOf(p.fill)] = p.clipped ? null : p.hu;
+    if (pads.some((p) => p.clipped)) $("#tapNote").textContent += " Pads brighter than this scanner can show are left out.";
+    drawPads();
+  } catch (e) { cal.taps = []; svg.replaceChildren(); $("#tapNote").textContent = `${e.message} Tap the middle of ${TAPS[0]} to start again.`; }
+}
+
+$("#calKvp").append(...VOLTAGES.map((v) => { const o = el("option", `${v} kVp`); o.value = v; o.selected = v === cal.kvp; return o; }));
+$("#calKvp").addEventListener("change", (e) => { cal.kvp = +e.target.value; drawPads(); });
+$("#couponDl").addEventListener("click", (e) => {
+  const button = e.currentTarget, w = new Worker("dist/worker.js", { type: "module" });
+  button.disabled = true;
+  const end = (message) => { button.disabled = false; w.terminate(); $("#couponMeta").className = "meta" + (message ? " err" : ""); $("#couponMeta").textContent = message ?? ""; };
+  w.onmessage = ({ data }) => { const bad = data.error ?? data.report.problems[0]; if (!bad) save(data.blob, "doppel-coupon.gcode"); end(bad); };
+  w.onerror = () => end("The coupon couldn't be made. Reload the page and try again.");
+  w.postMessage({ kind: "coupon" });
+});
+$("#couponFile").addEventListener("change", async (e) => {
+  const files = usable([...e.target.files]), meta = $("#couponMeta"); e.target.value = "";
+  if (!files.length) return;
+  meta.className = "meta"; meta.textContent = "Reading…";
+  try {
+    const scan = await readScan(files);
+    Object.assign(cal, { scan, slice: scan.slices.length >> 1, taps: [] });
+    const near = VOLTAGES.find((v) => Math.abs(v - scan.kvp) <= 2);
+    if (near) { cal.kvp = near; $("#calKvp").value = near; }
+    drawPads();
+    meta.textContent = `${files.length > 1 ? `${scan.slices.length} slices` : files[0].name}, ${isFinite(scan.kvp) ? `${scan.kvp} kVp` : "no tube voltage in the file"}.${near ? "" : " Pick the tube voltage below."}`;
+    $("#couponView").hidden = false; $("#couponSlice").hidden = scan.slices.length < 2; $("#couponSlice").max = scan.slices.length; $("#couponSlice").value = cal.slice + 1;
+    drawCoupon();
+  } catch (err) { meta.className = "meta err"; meta.textContent = err.message; }
+});
+$("#couponSlice").addEventListener("input", (e) => { cal.slice = +e.target.value - 1; drawCoupon(); });
+$("#tapAgain").addEventListener("click", () => { cal.taps = []; drawCoupon(); });
+$("#couponFrame").addEventListener("click", (e) => {
+  if (!cal.scan || cal.taps.length > 2) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  cal.taps.push([((e.clientX - r.left) / r.width) * cal.scan.cols, ((e.clientY - r.top) / r.height) * cal.scan.rows]);
+  drawCoupon();
+});
+$("#calUse").addEventListener("click", () => { useCalibration({ kvp: cal.kvp, readings: readings() }); $("#calVerdict").textContent = "In use. Every print and every error map now takes your filaments' numbers."; });
+$("#calSave").addEventListener("click", () => save(new Blob([toText({ kvp: cal.kvp, readings: readings() })], { type: "application/json" }), "doppel-calibration.json"));
+$("#calOpen").addEventListener("click", () => $("#calFile").click());
+$("#calFile").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try { const c = fromText(await f.text()); showCalibration(c); useCalibration(c); $("#calVerdict").textContent = `${f.name} is in use.`; }
+  catch (err) { $("#calVerdict").className = "verdict bad"; $("#calVerdict").textContent = err.message; }
+});
+$("#calClear").addEventListener("click", () => { useCalibration(null); cal.table = FILAMENTS.map(() => COUPON.fills.map(() => null)); cal.taps = []; if (cal.scan) drawCoupon(); drawPads(); });
+
+drawPads();
+try { const text = localStorage.getItem(STORE); if (text) { const c = fromText(text); showCalibration(c); useCalibration(c); } } catch { /* nothing stored that still reads */ }
+
+// --- comparing a scan of the print ---
+let result = null;
+function showRescan(scan, label) {
+  const meta = $("#rescanMeta");
+  try {
+    if (!state.d) throw new Error("Open the patient's scan under Try it first.");
+    const voltage = Math.abs(scan.kvp - 80) < Math.abs(scan.kvp - 120) ? 0 : 1, exact = Math.abs(scan.kvp - PLAN_KVP[voltage]) <= 2, plan = state.vol.slices[0];
+    const r = compare(plan, scan, voltage), g = (v) => { const k = Number.isNaN(v) ? 0 : ((v + 250) / 1500) * 255; return [k, k, k]; };
+    result = { stats: r.stats, kvp: PLAN_KVP[voltage] };
+    $("#rescanView").hidden = false;
+    paint($("#cWant"), plan.w, plan.h, (i) => (plan.mask[i] ? g(r.want[i]) : [0, 0, 0]));
+    paint($("#cGot"), plan.w, plan.h, (i) => g(r.got[i]));
+    paint($("#cDiff"), plan.w, plan.h, (i) => (Number.isNaN(r.diff[i]) ? [0, 0, 0] : diverging(r.diff[i])));
+    $("#rescanStats tbody").replaceChildren(...r.stats.map((s) => { const tr = el("tr"); tr.append(el("td", s.name), el("td", s.n.toLocaleString("en")), el("td", `${signed(s.bias)} HU`), el("td", `${s.abs.toFixed(0)} HU`), el("td", `${Math.round(100 * s.near)}%`)); return tr; }));
+    const turn = Math.round((r.pose.angle * 180) / Math.PI);
+    meta.className = "meta";
+    meta.textContent = `${label}. ${scan.slices.length > 1 ? `Slice ${r.slice + 1} of ${scan.slices.length} fits best. ` : ""}The print lies ${turn ? `turned by ${turn}°` : "straight"}${r.pose.flip < 0 ? " and mirrored" : ""}. Compared at ${PLAN_KVP[voltage]} kVp${exact ? "" : `, though the file says ${isFinite(scan.kvp) ? `${scan.kvp} kVp` : "nothing about its voltage"}`}.`;
+  } catch (e) {
+    result = null; $("#rescanView").hidden = true; $("#rescanStats tbody").replaceChildren();
+    meta.className = "meta err"; meta.textContent = e.message;
+  }
+  $("#rescanCsv").disabled = !result;
+}
+$("#rescanFile").addEventListener("change", async (e) => {
+  const files = usable([...e.target.files]); e.target.value = "";
+  if (!files.length) return;
+  $("#rescanMeta").className = "meta"; $("#rescanMeta").textContent = "Reading and lining up…";
+  try { const scan = await readScan(files); await new Promise((ok) => setTimeout(ok, 30)); recompare = () => showRescan(scan, files.length > 1 ? `${files.length} files` : files[0].name); recompare(); }
+  catch (err) { $("#rescanMeta").className = "meta err"; $("#rescanMeta").textContent = err.message; }
+});
+$("#rescanTry").addEventListener("click", () => {
+  recompare = () => {
+    const { d } = state;
+    showRescan({ slices: d ? [predicted(d, 1)] : [], cols: d?.w, rows: d?.h, pixelMm: d?.cell, kvp: 120 }, "The scan that DOPPEL predicts for this slice, not a real one");
+  };
+  recompare();
+});
+$("#rescanCsv").addEventListener("click", () => save(new Blob([toCSV(result.stats, result.kvp)], { type: "text/csv" }), "doppel-comparison.csv"));
+
+const sections = ["demo", "calibrate", "compare", "science", "print"].map((id) => document.getElementById(id));
 addEventListener("scroll", () => {
   const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
   const cur = end ? "print" : sections.filter((s) => s.getBoundingClientRect().top < 200).pop()?.id ?? "demo";

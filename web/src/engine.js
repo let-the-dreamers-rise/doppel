@@ -1,12 +1,34 @@
 // DOPPEL engine in the browser. It shares the solver's tables with the Python package and ports
 // its toolpath steps line for line; test/parity.mjs checks that both write the same G-code.
 import T from "./tables.json" with { type: "json" };
+import { solve } from "./solve.js";
 
 export const FILAMENTS = T.filaments;
 const N = T.fractions.length, F = FILAMENTS.length;
 const CELL_MM = [0.4, 0.8], MIN_RATE = 0.15, BODY_HU = -500;
-const FRACTIONS = Float64Array.from(T.fractions.flat());
+const stock = Float64Array.from(T.fractions.flat());
+let fractions = stock, filMu = T.fil_mu;       // of the filaments in use, calibrated or not
+export const COUPON = { pad: 15, gap: 5, cell: 0.5, height: 9.6, fills: [1, 0.6, 0.3] };
 const index = (h) => Math.max(0, Math.min(N - 1, Math.floor(h + 0.5) - T.hu0));
+
+// Use filaments that print at these shares of their built-in densities; null for the built-in ones.
+export function setDensity(density) {
+  fractions = density ? Float64Array.from(solve(density).flat()) : stock;
+  filMu = density ? T.fil_mu.map((row) => row.map((v, k) => v * density[k])) : T.fil_mu;
+}
+
+// The calibration print, dithered like a phantom: toolheads along x, fills along y (doppel/calibrate.py).
+export function coupon(layerMm = 0.2) {
+  const { pad, gap, cell, height, fills } = COUPON, step = pad + gap;
+  const w = Math.round((gap + step * F) / cell), h = Math.round((gap + step * fills.length) / cell), layers = Math.round(height / layerMm), n = w * h;
+  const tool = new Int8Array(n * layers).fill(-1), rate = new Float64Array(n * layers);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const u = x * cell - gap, v = y * cell - gap;
+    if (u >= 0 && v >= 0 && u % step < pad && v % step < pad) { tool[y * w + x] = Math.floor(u / step); rate[y * w + x] = fills[Math.floor(v / step)]; }
+  }
+  for (let l = 1; l < layers; l++) { tool.copyWithin(l * n, 0, n); rate.copyWithin(l * n, 0, n); }
+  return { tool, rate, layers, w, h, cell, footprint: new Uint8Array(n).fill(1) };
+}
 
 // Split or average CT pixels until a print cell is 0.4 to 0.8 mm.
 export function resample({ hu, w, h }, pixelMm) {
@@ -105,11 +127,11 @@ export function dither(vol, layerOf) {
         if (!s.mask[p]) continue;
         const k = index(s.hu[p]) * F;
         let total = 0;
-        for (let f = 0; f < F; f++) total += FRACTIONS[k + f];
+        for (let f = 0; f < F; f++) total += fractions[k + f];
         if (total < MIN_RATE) continue;
         let best = 0;
         for (let f = 0; f < F; f++) {
-          want[f] = FRACTIONS[k + f] / total + err[f] + line[x * F + f] + down[p * F + f];
+          want[f] = fractions[k + f] / total + err[f] + line[x * F + f] + down[p * F + f];
           if (want[f] > want[best]) best = f;
         }
         want[best] -= 1;
@@ -122,7 +144,7 @@ export function dither(vol, layerOf) {
   return { tool, rate, layers: L, w: X, h: Y, cell: vol.cell };
 }
 
-function blur(a, X, Y, sigma) {
+export function blur(a, X, Y, sigma) {
   const r = Math.ceil(3 * sigma);
   if (r === 0) return a;
   const k = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * sigma * sigma)));
@@ -141,6 +163,17 @@ function blur(a, X, Y, sigma) {
   return out;
 }
 
+// CT number that this slice should read at 80 (s = 0) or 120 kVp (s = 1).
+export const target = (hu, s) => T.target[index(hu)][s];
+
+// First-order CT numbers of the dithered print at 80 (s = 0) or 120 kVp (s = 1): the slab's mean, as a
+// scanner with this blur would show it.
+export function predicted(d, s, sigmaMm = 0.5) {
+  const n = d.w * d.h, mu = new Float32Array(n);
+  for (let l = 0; l < d.layers; l++) for (let p = 0; p < n; p++) { const t = d.tool[l * n + p]; if (t >= 0) mu[p] += (d.rate[l * n + p] * filMu[s][t]) / d.layers; }
+  return blur(mu, d.w, d.h, sigmaMm / d.cell).map((v) => 1000 * (v / T.mu_water[s] - 1));
+}
+
 // First-order CT error (HU) of the dithered print and of a one-filament print at both voltages:
 // the slab's mean, with print and patient blurred alike (sigma in mm) for the scanner's resolution.
 export function errors(slice, d, sigmaMm = 0.5) {
@@ -149,7 +182,7 @@ export function errors(slice, d, sigmaMm = 0.5) {
     const print = new Float32Array(n), dD = new Float32Array(n), dS = new Float32Array(n);
     for (let l = 0; l < d.layers; l++) for (let p = 0; p < n; p++) {
       const t = d.tool[l * n + p];
-      if (t >= 0) print[p] += (d.rate[l * n + p] * T.fil_mu[s][t]) / d.layers;
+      if (t >= 0) print[p] += (d.rate[l * n + p] * filMu[s][t]) / d.layers;
     }
     for (let p = 0; p < n; p++) {
       if (!slice.mask[p]) continue;

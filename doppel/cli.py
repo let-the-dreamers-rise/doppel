@@ -1,16 +1,19 @@
-"""Command line: `doppel make` turns a CT scan into U1 G-code, `doppel check` inspects G-code."""
+"""Command line: `doppel make` turns a CT scan into U1 G-code, `doppel check` inspects G-code,
+`doppel coupon` and `doppel calibrate` fit the filaments, `doppel send` uploads to the printer."""
 import argparse
 import sys
 from pathlib import Path
 
 import numpy as np
 
+from . import calibrate
 from .check import check
 from .ct import load
 from .materials import FILAMENTS
+from .send import send
 from .solve import Solver
 from .toolpath import body_mask, dither, layer_index, realized_fractions, resample
-from .u1 import PrintSettings, write
+from .u1 import FILAMENT_AREA, PrintSettings, write
 
 
 def _numbers(text, sep, count, option):
@@ -32,6 +35,7 @@ def make(args):
         raise ValueError("--base-layers and --tolerance can't be negative.")
     if not Path(args.out).resolve().parent.is_dir():
         raise ValueError(f"The folder {Path(args.out).resolve().parent} doesn't exist.")
+    density = calibrate.load(args.calibration) if args.calibration else 1.0
     scan = load(args.ct)
     for n in scan.notes:
         print("note:", n)
@@ -58,7 +62,7 @@ def make(args):
     st = PrintSettings(layer_mm=args.layer_mm, base_layers=args.base_layers)
     slab = args.slab_mm or scan.slice_mm
     index = layer_index(len(vol), slab, st.layer_mm)
-    fractions = Solver(tolerance_hu=args.tolerance).solve(vol)
+    fractions = Solver(tolerance_hu=args.tolerance, density=density).solve(vol)
     fractions[~mask] = 0
     tool, rate = dither(fractions[index])
     text, info = write(tool, rate, cell, st, footprint=mask.any(axis=0),
@@ -71,10 +75,47 @@ def make(args):
     print(f"about {info['minutes'] / 60:.1f} h after start-up, {info['tool_changes']} tool changes")
     real = realized_fractions(tool, rate, len(FILAMENTS))
     for f, r, mm in zip(FILAMENTS, real, info["filament_mm"]):
-        grams = mm * 2.405e-3 * f.density
+        grams = mm * FILAMENT_AREA * 1e-3 * f.density
         print(f"  T{f.toolhead} {f.name:14s} {100 * r:5.1f} % of the volume, {grams:6.1f} g")
     print(f"wrote {args.out}")
     return _show(report)
+
+
+def coupon(args):
+    if not Path(args.out).resolve().parent.is_dir():
+        raise ValueError(f"The folder {Path(args.out).resolve().parent} doesn't exist.")
+    tool, rate, cell, footprint = calibrate.coupon()
+    text, info = write(tool, rate, cell, footprint=footprint, names=[f.name for f in FILAMENTS])
+    Path(args.out).write_text(text)
+    w, d, h = info["size_mm"]
+    print(f"{w:.0f} x {d:.0f} x {h:.1f} mm, about {info['minutes'] / 60:.1f} h after start-up")
+    print("Toolheads T0 to T3 from left to right, fills " + ", ".join(f"{100 * f:.0f}%" for f in calibrate.FILLS)
+          + " from front to back.")
+    print(f"wrote {args.out}")
+    return _show(check(text))
+
+
+def fit(args):
+    d = calibrate.save(args.out, calibrate.read_csv(args.readings), args.kvp)
+    for f, v in zip(FILAMENTS, d):
+        print(f"  T{f.toolhead} {f.name:14s} prints at {100 * v:5.1f}% of its usual density, {v * f.density:.2f} g/cm3")
+    print(f"wrote {args.out}. Use it with: doppel make ... --calibration {args.out}")
+    return 0
+
+
+def upload(args):
+    text = _gcode(args.gcode)
+    if _show(check(text)) and not args.force:
+        raise ValueError("not sent, because of these problems. Add --force to send it anyway.")
+    print(f"sent as {send(args.gcode, args.printer, args.api_key)}. Start it from the printer when you are next to it.")
+    return 0
+
+
+def _gcode(path):
+    text = Path(path).read_text(errors="replace")
+    if not text.strip():
+        raise ValueError(f"{path} is empty.")
+    return text
 
 
 def _show(report):
@@ -102,16 +143,28 @@ def main(argv=None):
     m.add_argument("--tolerance", type=float, default=20.0, metavar="HU",
                    help="use fewer filaments per voxel where they stay this close (0: always mix)")
     m.add_argument("--keep-all", action="store_true", help="keep the couch and other loose objects")
+    m.add_argument("--calibration", metavar="FILE", help="calibration file from `doppel calibrate` or the web app")
+    m.set_defaults(run=make)
     c = sub.add_parser("check", help="check a G-code file against the U1's limits")
     c.add_argument("gcode")
+    c.set_defaults(run=lambda a: _show(check(_gcode(a.gcode))))
+    p = sub.add_parser("coupon", help="write the calibration print: 4 filaments at 3 fills")
+    p.add_argument("-o", "--out", default="doppel-coupon.gcode")
+    p.set_defaults(run=coupon)
+    f = sub.add_parser("calibrate", help="CT readings of the coupon to a calibration file")
+    f.add_argument("readings", help="CSV with the columns toolhead, fill, hu")
+    f.add_argument("--kvp", type=float, required=True, help="tube voltage of the coupon's scan")
+    f.add_argument("-o", "--out", default="doppel-calibration.json")
+    f.set_defaults(run=fit)
+    s = sub.add_parser("send", help="check a G-code file and upload it to the printer (never starts it)")
+    s.add_argument("gcode")
+    s.add_argument("--printer", required=True, metavar="ADDRESS", help="IP address or name of the U1")
+    s.add_argument("--api-key", help="Moonraker API key, if the printer asks for one")
+    s.add_argument("--force", action="store_true", help="send it even if the check finds problems")
+    s.set_defaults(run=upload)
     args = ap.parse_args(argv)
     try:
-        if args.command == "check":
-            text = Path(args.gcode).read_text(errors="replace")
-            if not text.strip():
-                raise ValueError(f"{args.gcode} is empty.")
-            return _show(check(text))
-        return make(args)
+        return args.run(args)
     except (ValueError, OSError) as e:
         print(f"doppel: {e}", file=sys.stderr)
         return 2

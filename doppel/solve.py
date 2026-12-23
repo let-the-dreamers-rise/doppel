@@ -28,8 +28,10 @@ class Solver:
     """Builds lookup tables over HU_GRID once; maps a HU image to filament fractions."""
 
     def __init__(self, filaments=FILAMENTS, kvps=SPECTRA_KVP, high_z_cost=(0, 0, 1, 4),
-                 tolerance_hu=20.0):
-        """tolerance_hu: use the fewest filaments whose CT number stays this close to the target
+                 tolerance_hu=20.0, density=1.0):
+        """density: each filament's printed density as a share of the built-in one (see calibrate.py).
+
+        tolerance_hu: use the fewest filaments whose CT number stays this close to the target
         at 80, 100, 120 and 140 kVp. Fewer filaments per voxel mean less dither texture and fewer
         tool changes. 0 always uses the full mix."""
         self.tolerance_hu = tolerance_hu
@@ -38,8 +40,9 @@ class Solver:
         water = Material("water", WATER, 1.0)
         self.mu_water = _mu_eff(water, kvps)
         self.src = kvps.index(SOURCE_KVP)
-        self.fil_mu = np.array([_mu_eff(f, kvps) for f in self.filaments]).T  # (spectra, filaments)
-        self.fil_mu_e = np.array([mu(f.composition, f.density) for f in self.filaments])  # (filaments, E)
+        density = np.broadcast_to(np.asarray(density, float), len(self.filaments))
+        self.fil_mu = np.array([_mu_eff(f, kvps) for f in self.filaments]).T * density  # (spectra, filaments)
+        self.fil_mu_e = np.array([mu(f.composition, f.density) for f in self.filaments]) * density[:, None]  # (filaments, E)
         self.cost = np.array(high_z_cost, dtype=float)
         self.target_mu = self._tissue_table()
         w_check = np.array([spectrum(k) for k in CHECK_KVP])

@@ -14,7 +14,7 @@
 <body>
 <header class="top">
   <a class="brand" href="#"><span class="mark"></span>DOPPEL</a>
-  <nav><a href="#demo" class="on">Try it</a><a href="#science">The science</a><a href="#print">Print it</a></nav>
+  <nav><a href="#demo" class="on">Try it</a><a href="#calibrate">Calibrate</a><a href="#compare">Compare</a><a href="#science">Science</a><a href="#print">Print</a></nav>
 </header>
 
 <main>
@@ -47,6 +47,7 @@
       <ul class="heads" id="heads"></ul>
       <p id="verdict" class="verdict"></p>
     </div>
+    <p class="muted small" id="using"></p>
     <button class="cta" id="dl" disabled>Download U1 G-code</button>
     <p class="fine">*Estimate, without heating and calibration. The G-code uses Snapmaker's own U1 start and tool-change code but hasn't run on a physical U1 yet: watch the first layers. Research software, not a medical device.</p>
   </aside>
@@ -68,10 +69,65 @@
         <figure><canvas id="cErrS"></canvas><figcaption>One filament, set to match 120 kVp</figcaption></figure>
         <figure><canvas id="cErrD"></canvas><figcaption>DOPPEL</figcaption></figure>
         <div class="cbar"><span>−200 HU</span><i></i><span>+200 HU</span></div>
+        <button class="ghost wide" id="saveDicom" disabled>Save the predicted scan (DICOM)</button>
       </div>
     </div>
     <div class="tablewrap"><table class="stats" id="stats"><thead><tr><th>Region</th><th>Cells</th><th>One filament<br>bias · mean abs.</th><th>DOPPEL<br>bias · mean abs.</th></tr></thead><tbody></tbody></table></div>
     <p class="muted small">Error of the planned print against the patient at the tube voltage picked under Error vs patient, for the slice on screen. It comes from the material model with the real toolhead plan and 0.5 mm scanner blur. It leaves out beam hardening, so one filament looks worse here than in the full CT simulation below.</p>
+  </div>
+</section>
+
+<section id="calibrate" class="tool">
+  <h2 class="big">Calibrate your filaments</h2>
+  <p class="intro">Every brand and printer packs filament a little differently. Print one small coupon and scan it once. DOPPEL works out how dense each filament really prints, and solves the material mix again with your numbers.</p>
+  <div class="demo">
+    <aside class="panel">
+      <h3>1. Print the coupon</h3>
+      <p class="muted">Four filaments at 100, 60 and 30% fill. 85 × 65 × 10 mm.</p>
+      <button class="ghost" id="couponDl">Download the coupon's G-code</button>
+      <h3>2. Scan it</h3>
+      <p class="muted">Use the CT you'll use for the phantom, with the coupon lying flat. Then open the slices here.</p>
+      <label class="drop"><input type="file" id="couponFile" multiple aria-label="Choose the coupon's DICOM files"><b>Open the coupon's scan</b><span>or type the readings into the table</span></label>
+      <p class="meta" id="couponMeta" role="status"></p>
+      <h3>3. Use it</h3>
+      <label>Tube voltage <select id="calKvp"></select></label>
+      <p class="verdict" id="calVerdict" role="status"></p>
+      <button class="cta" id="calUse" disabled>Use in every print</button>
+      <div class="row three"><button class="ghost" id="calSave" disabled>Save</button><button class="ghost" id="calOpen">Open</button><button class="ghost" id="calClear" disabled>Clear</button></div>
+      <input type="file" id="calFile" accept=".json" hidden>
+    </aside>
+    <div class="stage">
+      <div class="views tight" id="couponView" hidden>
+        <p class="tapnote" id="tapNote"></p>
+        <div class="frame" id="couponFrame"><canvas id="cCoupon"></canvas><svg id="pads" aria-hidden="true"></svg></div>
+        <figcaption><button class="link" id="tapAgain">Start the taps again</button><input type="range" id="couponSlice" min="1" value="1" aria-label="Coupon slice"></figcaption>
+      </div>
+      <div class="tablewrap"><table class="stats" id="padTable"><thead><tr><th>Toolhead</th><th>100% fill, HU</th><th>60% fill, HU</th><th>30% fill, HU</th><th>Prints at</th></tr></thead><tbody></tbody></table></div>
+      <p class="muted small">Grey numbers are what DOPPEL expects with its built-in densities. One reading per filament is enough; three show whether the fill behaves. The calibration corrects density. If a filament's filler share differs from its label, calibrate at the voltage you care about most.</p>
+    </div>
+  </div>
+</section>
+
+<section id="compare" class="tool">
+  <h2 class="big">Compare the print's scan</h2>
+  <p class="intro">Printed it? Scan it and open the slices here. DOPPEL finds how the print lay on the table, turned or mirrored, and measures its error against the patient slice that is open under <a href="#demo">Try it</a>.</p>
+  <div class="demo">
+    <aside class="panel">
+      <label class="drop first"><input type="file" id="rescanFile" multiple aria-label="Choose the print's DICOM files"><b>Open the print's scan</b><span>one file or several slices</span></label>
+      <button class="ghost" id="rescanTry">Try it with a predicted scan</button>
+      <p class="meta" id="rescanMeta" role="status"></p>
+      <button class="ghost" id="rescanCsv" disabled>Save the numbers (CSV)</button>
+    </aside>
+    <div class="stage">
+      <div class="views tight trio" id="rescanView" hidden>
+        <figure><canvas id="cWant"></canvas><figcaption>Patient</figcaption></figure>
+        <figure><canvas id="cGot"></canvas><figcaption>Print, lined up</figcaption></figure>
+        <figure><canvas id="cDiff"></canvas><figcaption>Difference</figcaption></figure>
+        <div class="cbar"><span>−200 HU</span><i></i><span>+200 HU</span></div>
+      </div>
+      <div class="tablewrap"><table class="stats" id="rescanStats"><thead><tr><th>Region</th><th>Cells</th><th>Bias</th><th>Mean abs. error</th><th>Within 50 HU</th></tr></thead><tbody></tbody></table></div>
+      <p class="muted small">The patient's numbers are converted to the rescan's tube voltage, 80 or 120 kVp. Published single-filament phantoms: soft tissue within about 15 HU, cortical bone off by 150 to 514 HU.</p>
+    </div>
   </div>
 </section>
 
@@ -103,10 +159,11 @@
   <h2 class="big">Print it on the U1</h2>
   <ol class="steps">
     <li><b>Load the toolheads.</b> T0 TPU 95A, T1 PLA, T2 hydroxyapatite-PLA (about 50 wt%), T3 bismuth-oxide-PLA (about 20 wt%). The U1's stock 0.4 mm hardened nozzles take the abrasive fills; go to 0.6 mm if they clog.</li>
-    <li><b>Calibrate first.</b> Print coupons at 10 to 100 % fill and scan them at the CT you'll use. Their numbers replace the model's assumed densities.</li>
+    <li><b>Calibrate first.</b> Print the coupon under <a href="#calibrate">Calibrate</a> and scan it on the CT you'll use. Its numbers replace the built-in densities.</li>
     <li><b>Export and print.</b> Download the G-code, look at it in your usual preview, and print. It starts with a solid base and primes every toolhead on a tower after each swap. Stay for the first layers.</li>
+    <li><b>Scan it back.</b> Open the print's scan under <a href="#compare">Compare</a> to see how close it came.</li>
   </ol>
-  <p class="muted">Open source. Python package and command line: <code>doppel make scan_folder -o phantom.gcode</code>.</p>
+  <p class="muted">Open source. Python package and command line: <code>doppel make scan_folder -o phantom.gcode</code>, then <code>doppel send phantom.gcode --printer 192.168.1.50</code> puts it in the U1's file list over your network. It never starts a print.</p>
 </section>
 </main>
 <footer>DOPPEL · research phantom software, not a medical device · built for the Snapmaker U1 Innovation Fund. Start and end G-code from Snapmaker's U1 profile (Snapmaker/OrcaSlicer, AGPL-3.0). <a href="https://github.com/let-the-dreamers-rise/doppel">Source code (AGPL-3.0)</a></footer>

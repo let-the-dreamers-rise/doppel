@@ -1,12 +1,14 @@
-"""Write web/src/tables.json: the solver's lookup tables and the U1's start and end code,
+"""Write web/src/tables.json (the solver's lookup tables and the U1's start and end code) and
+web/src/physics.json (what the browser needs to solve them again for calibrated filaments),
 so the web app and the package print the same thing."""
 import json
 from pathlib import Path
 
 import numpy as np
 
-from doppel.materials import FILAMENTS
-from doppel.solve import HU_GRID, SingleFilamentBaseline, Solver, hu
+from doppel.materials import FILAMENTS, TISSUES
+from doppel.physics import mu, spectrum
+from doppel.solve import CHECK_KVP, HU_GRID, SPECTRA_KVP, SingleFilamentBaseline, Solver, hu
 from doppel.u1 import END, START
 
 
@@ -29,9 +31,20 @@ def main():
         "start": START,
         "end": END,
     }
-    out = Path(__file__).resolve().parent.parent / "web" / "src" / "tables.json"
-    out.write_text(json.dumps(tables, separators=(",", ":")))
-    print(f"wrote {out} ({out.stat().st_size / 1e3:.0f} kB)")
+    physics = {
+        "kvp": CHECK_KVP,
+        "fit": [CHECK_KVP.index(k) for k in SPECTRA_KVP],
+        "spectra": [spectrum(k).tolist() for k in CHECK_KVP],
+        "water": sv.check_water.tolist(),
+        "tissues": [{"density": t.density, "mu": mu(t.composition, t.density).tolist()} for t in TISSUES],
+        "filaments": sv.fil_mu_e.tolist(),
+        "cost": sv.cost.tolist(),
+        "tolerance": sv.tolerance_hu,
+    }
+    src = Path(__file__).resolve().parent.parent / "web" / "src"
+    for name, data in (("tables.json", tables), ("physics.json", physics)):
+        (src / name).write_text(json.dumps(data, separators=(",", ":")))
+        print(f"wrote {src / name} ({(src / name).stat().st_size / 1e3:.0f} kB)")
 
 
 if __name__ == "__main__":

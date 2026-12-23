@@ -127,3 +127,33 @@ export function assemble(slices) {
   if (Math.abs(kvp - 120) > 1) notes.push(`This scan was taken at ${kvp} kVp. The material model assumes 120 kVp, so bone numbers will be off.`);
   return { rows, cols, pixelMm, sliceMm, kvp, notes, slices: list.map((s) => s.hu) };
 }
+
+// A UID under the 2.25 root, from 16 random bytes.
+const uid = () => "2.25." + crypto.getRandomValues(new Uint8Array(16)).reduce((n, b) => (n << 8n) | BigInt(b), 0n);
+
+// One CT slice as an uncompressed DICOM file (Explicit VR Little Endian). It carries no patient data.
+export function writeDicom({ hu, w, h, pixelMm, sliceMm, kvp, description }) {
+  const parts = [], u16 = (...v) => new Uint8Array(new Uint16Array(v).buffer), study = uid(), instance = uid();
+  const text = (s, pad) => new TextEncoder().encode(s.length % 2 ? s + pad : s);
+  const put = (list, tag, vr, data) => {
+    const bytes = typeof data === "string" ? text(data, vr === "UI" ? "\0" : " ") : data, long = LONG_VR.has(vr), head = new DataView(new ArrayBuffer(long ? 12 : 8));
+    head.setUint16(0, tag >>> 16, true); head.setUint16(2, tag & 0xffff, true); head.setUint8(4, vr.charCodeAt(0)); head.setUint8(5, vr.charCodeAt(1));
+    if (long) head.setUint32(8, bytes.length, true); else head.setUint16(6, bytes.length, true);
+    list.push(new Uint8Array(head.buffer), bytes);
+  };
+  const CT = "1.2.840.10008.5.1.4.1.1.2", ds = (v) => String(+v.toFixed(6)), meta = [];
+  put(meta, 0x00020001, "OB", new Uint8Array([0, 1])); put(meta, 0x00020002, "UI", CT); put(meta, 0x00020003, "UI", instance);
+  put(meta, 0x00020010, "UI", EXPLICIT); put(meta, 0x00020012, "UI", "2.25.329800735698586629295641978511506172917");
+  const length = [];
+  put(length, 0x00020000, "UL", new Uint8Array(new Uint32Array([meta.reduce((s, b) => s + b.length, 0)]).buffer));
+  const px = Int16Array.from(hu, (v) => Math.max(-1024, Math.min(32767, Math.round(v))));
+  for (const [tag, vr, data] of [
+    [0x00080008, "CS", "DERIVED\\SECONDARY\\AXIAL"], [0x00080016, "UI", CT], [0x00080018, "UI", instance], [0x00080060, "CS", "CT"], [0x00080070, "LO", "DOPPEL"],
+    [0x0008103e, "LO", description], [0x00100010, "PN", "DOPPEL^SIMULATED"], [0x00100020, "LO", "SIMULATED"], [0x00180050, "DS", ds(sliceMm)], [0x00180060, "DS", String(kvp)],
+    [0x0020000d, "UI", study], [0x0020000e, "UI", uid()], [0x00200011, "IS", "1"], [0x00200013, "IS", "1"], [0x00200032, "DS", "0\\0\\0"], [0x00200037, "DS", "1\\0\\0\\0\\1\\0"], [0x00200052, "UI", uid()],
+    [0x00280002, "US", u16(1)], [0x00280004, "CS", "MONOCHROME2"], [0x00280010, "US", u16(h)], [0x00280011, "US", u16(w)], [0x00280030, "DS", `${ds(pixelMm)}\\${ds(pixelMm)}`],
+    [0x00280100, "US", u16(16)], [0x00280101, "US", u16(16)], [0x00280102, "US", u16(15)], [0x00280103, "US", u16(1)],
+    [0x00281050, "DS", "500"], [0x00281051, "DS", "1500"], [0x00281052, "DS", "0"], [0x00281053, "DS", "1"], [0x00281054, "LO", "HU"], [PIXELS, "OW", new Uint8Array(px.buffer)],
+  ]) put(parts, tag, vr, data);
+  return new Blob([new Uint8Array(128), "DICM", ...length, ...meta, ...parts], { type: "application/dicom" });
+}

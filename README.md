@@ -24,6 +24,9 @@ Commercial phantoms are generic and expensive. PixelPrint (Mei, Noël et al.) sh
 4. **G-code check.** Every file is read back move by move and checked against the U1's bed, height, temperature and flow limits, and its known commands, before you get it.
 5. **Digital-twin CT.** A polychromatic CT simulation scans the patient and the planned print the same way, with energy-integrating detection, water beam-hardening correction and filtered back-projection. That shows how far apart they read at each tube voltage.
 
+6. **Calibration.** The model starts from vendor densities. A 12-pad coupon (each filament at 100, 60 and 30 % fill), scanned once, gives the density each filament really prints at. DOPPEL then solves the whole mix again with those numbers.
+7. **Comparison.** Open a CT scan of the print and DOPPEL finds how it lay on the table (turned, moved or mirrored), lines it up with the patient slice and reports bias, mean absolute error and the share of voxels within 50 HU for each tissue.
+
 The four separate toolheads matter here. Each filament keeps its own nozzle, so bismuth or hydroxyapatite left in a nozzle cannot smear into the PLA and TPU lines.
 
 ## Results so far (simulation, December 2026)
@@ -65,9 +68,11 @@ Run `python scripts/twin_demo.py` to get these numbers yourself.
 
 ## Validation plan (with a U1)
 
-1. Print calibration coupons for each filament at 10–100 % fill. Measure density, then CT numbers at 80 and 120 kVp on a clinical or micro-CT scanner.
-2. Refit the material model from the coupons, replacing the assumed densities.
-3. Print the spine slab and compare its scan with the source CT. The bar is PixelPrint's published errors (soft tissue under 15 HU; cortical bone 150–514 HU).
+The software for each step is ready; the printer and the scans are what is missing.
+
+1. Print the coupon (`doppel coupon`) and scan it at 80 and 120 kVp on a clinical or micro-CT scanner.
+2. Feed the readings to `doppel calibrate` or the Calibrate section of the web app.
+3. Print the spine slab and open its scan under Compare. The bar is PixelPrint's published errors (soft tissue under 15 HU; cortical bone 150–514 HU).
 4. Publish the coupon data, so that any U1 owner can calibrate their own filaments.
 
 ## Usage
@@ -92,6 +97,26 @@ doppel make slice.dcm -o phantom.gcode --slab-mm 3
 doppel check phantom.gcode
 ```
 
+Calibrate the filaments, then print with your numbers:
+
+```bash
+doppel coupon -o coupon.gcode                        # 85 x 65 x 10 mm, about 2.4 h
+doppel calibrate readings.csv --kvp 120 -o my.json   # columns: toolhead, fill, hu
+doppel make path/to/dicom_folder -o phantom.gcode --calibration my.json
+```
+
+The web app reads and writes the same calibration file, and can take the readings from the coupon's scan with three taps. Many scanners stop at 3,071 HU, which full-fill bismuth-PLA exceeds: leave clipped readings out. The calibration corrects density only. If a filament holds more or less filler than its label says, it is exact at the voltage of the scan and drifts away from it.
+
+Send a file to the printer over the network:
+
+```bash
+doppel send phantom.gcode --printer 192.168.1.50
+```
+
+It runs the check first, then uploads through Moonraker, the server that the U1 runs. It never starts a print. The upload is tested against Moonraker 0.11, not yet against a U1.
+
+The web app can also save its predicted scan of the slice on screen as DICOM (80 or 120 kVp), for your own viewer. That file holds no patient name or ID, but it is still a likeness of the scan it came from.
+
 `--slices` counts from 1 and `--crop` is X,Y,WIDTH,HEIGHT in pixels. The scanner couch is removed unless you pass `--keep-all`. `doppel make --help` lists the rest.
 
 Scans must be uncompressed CT DICOM (`gdcmconv --raw in.dcm out.dcm` decompresses one). DOPPEL resamples the pixels to 0.4–0.8 mm lines, which the U1's stock 0.4 mm hardened nozzle can print. The filled filaments may still clog a 0.4 mm nozzle; if they do, 0.6 mm is the fallback.
@@ -100,9 +125,9 @@ Tests:
 
 ```bash
 pip install -e ".[dev]"
-pytest                                # solver, dithering, scans, G-code, checker
+pytest                                # solver, scans, G-code, checker, calibration, upload
 cd web && npm install && npm run build
-npm test                              # the browser writes the same G-code, line for line, as Python
+npm test                              # same G-code and tables as Python, calibration, rescans, DICOM
 ```
 
 ## Sources
