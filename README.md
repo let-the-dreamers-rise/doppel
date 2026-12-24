@@ -2,6 +2,8 @@
 
 ![A CT slice of a spine, half as scanned and half as the map of which toolhead prints each cell](figures/cover.jpg)
 
+**[Open the web app](https://doppel-phantom.vercel.app)**. It runs in your browser, and your files stay on your computer.
+
 DOPPEL turns a patient's CT scan into G-code for a four-toolhead printer such as the Snapmaker U1. The print is meant to scan like the patient, and not only at the tube voltage the scan was taken at.
 
 > Research phantom software. It is not a medical device, and nothing it makes is for diagnosis or treatment.
