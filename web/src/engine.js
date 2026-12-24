@@ -66,15 +66,17 @@ function flood(open, w, h, seeds, mark) {
   return count;
 }
 
-// The largest connected region above -500 HU with its holes filled: drops the CT couch.
+// The body above -500 HU with its holes filled: the largest region and any at least half its size
+// (a second leg), without the CT couch.
 export function bodyMask({ hu, w, h }) {
   const n = w * h, solid = new Uint8Array(n), seen = new Uint8Array(n);
   for (let i = 0; i < n; i++) solid[i] = hu[i] > BODY_HU ? 1 : 0;
-  let best = -1, size = 0;
-  for (let i = 0; i < n; i++) if (solid[i] && !seen[i]) { const c = flood(solid, w, h, [i], seen); if (c > size) { size = c; best = i; } }
+  const parts = [];
+  for (let i = 0; i < n; i++) if (solid[i] && !seen[i]) parts.push({ at: i, size: flood(solid, w, h, [i], seen) });
   const body = new Uint8Array(n);
-  if (best < 0) return body;
-  flood(solid, w, h, [best], body);
+  if (!parts.length) return body;
+  const most = parts.reduce((m, p) => Math.max(m, p.size), 0);
+  for (const p of parts) if (2 * p.size >= most) flood(solid, w, h, [p.at], body);
   const open = body.map((v) => 1 - v), outside = new Uint8Array(n), edge = [];
   for (let x = 0; x < w; x++) edge.push(x, (h - 1) * w + x);
   for (let y = 0; y < h; y++) edge.push(y * w, y * w + w - 1);

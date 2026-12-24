@@ -19,7 +19,7 @@ export function check(chunks) {
       if (Object.values(a).some(Number.isNaN)) bad("a move with a broken number");
       if (!homed) bad("move before homing");
       if (pos.Z < 0 || pos.Z > MAX_Z_MM) bad(`Z ${pos.Z.toFixed(2)} is outside the printer`);
-      if ("X" in a && (pos.X < BED[0] || pos.X > BED[2] || pos.Y < BED[1] || pos.Y > BED[3])) bad(`X${pos.X.toFixed(1)} Y${pos.Y.toFixed(1)} is off the bed`);
+      if (("X" in a || "Y" in a) && (pos.X < BED[0] || pos.X > BED[2] || pos.Y < BED[1] || pos.Y > BED[3])) bad(`X${pos.X.toFixed(1)} Y${pos.Y.toFixed(1)} is off the bed`);
       if (feed / 60 > 500) bad(`speed ${(feed / 60).toFixed(0)} mm/s is over 500`);
       if (a.E) {
         if (tool === null || temp[tool] < 170) { bad(`extrusion with toolhead ${tool} cold`); continue; }
@@ -35,7 +35,8 @@ export function check(chunks) {
       const s = +(line.match(/S([\d.]+)/)?.[1] ?? 0), t = +(line.match(/T(\d)/)?.[1] ?? tool ?? 0);
       temp[t] = s;
       if (s > 300) bad(`nozzle at ${s} C, the limit is 300 C`);
-    } else if (line === "G90") absolute = true;
+    } else if (/^G92 .*[XYZ]/.test(line)) bad("G92 moves the origin, so later positions can't be checked");
+    else if (line === "G90") absolute = true;
     else if (line === "G91") absolute = false;
     else if (line.startsWith("G28")) homed = true;
     else if (line === "PRINT_END") ended = true;

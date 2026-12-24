@@ -13,7 +13,7 @@ Hospitals and imaging researchers use anthropomorphic phantoms to:
 
 Commercial phantoms are generic and expensive. PixelPrint (Mei, Noël et al.) showed that a desktop FFF printer can go straight from DICOM to G-code by varying how much filament fills each voxel. Soft tissue came out within about 10–15 HU of the patient, but two gaps remain:
 
-- **One filament fits one energy.** A filament's attenuation curve has its own shape across X-ray energies. Tuning its fill to hit the CT number at 120 kVp leaves it wrong at 80 kVp, and wrong for dual-energy and photon-counting scanners.
+- **Not every filament follows tissue across energies.** A filament's attenuation curve has its own shape. PixelPrint's stone and calcium-doped filaments followed bone well on spectral CT; in DOPPEL's simulation of the filaments it loads, one filament alone is about 60 HU too high in spongy bone at 80 kVp and 55 HU too low at 120.
 - **Cortical bone is out of reach.** Calcium-filled filaments are too light. Dense cortical bone would need more than 100 % fill. The published phantoms miss it by about 150 HU (stone filament) and 514 HU (calcium-doped filament).
 
 ## How DOPPEL works
@@ -56,7 +56,7 @@ DOPPEL removes the average offset in spongy bone at every voltage simulated, 100
 - Dithering leaves point-to-point texture. At 100 kVp, close to where one filament happens to match, that filament is slightly better point by point in spongy bone (14 HU against 16).
 - Soft tissue gains nothing: 11 HU against 10 at 80 kVp, and 8 against 5 at 120.
 
-Run `python scripts/twin_demo.py` to get these numbers yourself.
+Run `pip install -e ".[dev]"`, then `python scripts/twin_demo.py`, to get these numbers yourself.
 
 ![Twin CT](figures/doppel_twin_ct.png)
 
@@ -133,6 +133,8 @@ npm test                              # same G-code and tables as Python, calibr
 ## Sources
 
 - K. Mei et al., "PixelPrint: three-dimensional printing of patient-specific soft tissue and bone phantoms for CT", SPIE Medical Imaging 2022, https://doi.org/10.1117/12.2647008
+- K. Mei et al., "Design and fabrication of 3D-printed patient-specific soft tissue and bone phantoms for CT imaging", Scientific Reports 2023, https://doi.org/10.1038/s41598-023-44602-9
+- P. Pasyar et al., "PixelPrint: Generating Patient-Specific Phantoms for Spectral CT using Dual Filament 3D Printing", SPIE Medical Imaging 2024, https://doi.org/10.1117/12.3006512
 - ICRU Report 46, Photon, Electron, Proton and Neutron Interaction Data for Body Tissues (1992).
 - W. T. Elam, B. D. Ravel, J. R. Sieber, "A new atomic database for X-ray spectroscopic calculations", Radiation Physics and Chemistry 63 (2002), via xraydb.
 - The U1 start and end G-code and machine limits come from Snapmaker's own U1 profile in [Snapmaker/OrcaSlicer](https://github.com/Snapmaker/OrcaSlicer) (AGPL-3.0).

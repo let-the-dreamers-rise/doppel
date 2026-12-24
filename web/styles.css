@@ -145,3 +145,5 @@ select, .stats input { background: #070b0d; color: var(--ink); border: 1px solid
 .trio .cbar { grid-column: 1 / -1; }
 @media (max-width: 720px) { .top { gap: 14px; } nav { overflow-x: auto; scrollbar-width: none; } nav a { white-space: nowrap; } }
 @media (max-width: 560px) { .trio { grid-template-columns: 1fr 1fr; } .trio figure:last-of-type { grid-column: 1 / -1; } .stats input { min-width: 64px; padding: 8px 6px; } }
+
+#couponFrame { touch-action: manipulation; }

@@ -29,13 +29,14 @@ def resample(vol, pixel_mm):
 
 
 def body_mask(image):
-    """The largest connected region above -500 HU with its holes filled: drops the CT couch."""
+    """The body above -500 HU with its holes filled: the largest region and any at least half its size
+    (a second leg), without the CT couch."""
     lab, n = label(image > BODY_HU)
     if n == 0:
         return np.zeros(image.shape, bool)
     size = np.bincount(lab.ravel())
     size[0] = 0
-    return binary_fill_holes(lab == size.argmax())
+    return binary_fill_holes(np.isin(lab, np.flatnonzero(2 * size >= size.max())))
 
 
 def layer_index(n_slices, slice_mm, layer_mm):

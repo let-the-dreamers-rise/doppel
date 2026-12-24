@@ -90,6 +90,7 @@ function blankPlan() {
   for (const id of ["#cTools", "#cErrS", "#cErrD"]) paint($(id), 1, 1, () => [0, 0, 0]);
   $("#saveDicom").disabled = true;
   $("#stats tbody").replaceChildren(); $("#layerOut").textContent = "–"; $("#layer").max = 0;
+  clearTimeout(again); recompare?.();                      // a comparison never outlives its plan
 }
 
 let worker = null, timer = 0;
@@ -134,10 +135,14 @@ function planned({ info, report, blob, error, code }) {
   state.job = blob; $("#dl").disabled = false;
 }
 
-// Whole torsos don't fit the bed: start with a region in the middle.
+// Whole torsos don't fit the bed: start with a region in the middle, or on the most tissue if the middle is mostly air.
 function suggestCrop() {
   const { scan } = state, w = Math.min(Math.round(FIRST_CROP_MM / scan.pixelMm), scan.cols, scan.rows);
-  state.crop = { x: (scan.cols - w) >> 1, y: (scan.rows - w) >> 1, w, h: w };
+  const hu = scan.slices[state.slice], step = Math.max(1, w >> 3), skip = Math.max(1, w >> 5);
+  const tissue = (x, y) => { let n = 0, all = 0; for (let v = y; v < y + w; v += skip) for (let u = x; u < x + w; u += skip) { all++; n += hu[v * scan.cols + u] > -500; } return n / all; };
+  let best = { x: (scan.cols - w) >> 1, y: (scan.rows - w) >> 1 }, share = tissue(best.x, best.y);
+  if (share < 0.5) for (let y = 0; y <= scan.rows - w; y += step) for (let x = 0; x <= scan.cols - w; x += step) { const s = tissue(x, y); if (s > share) { share = s; best = { x, y }; } }
+  state.crop = { ...best, w, h: w };
   note(`The whole slice is too big for the U1's ${BED[2] - BED[0]} mm bed, so this starts with a ${FIRST_CROP_MM} mm region. Drag on the scan to choose another.`);
   update();
 }
@@ -150,9 +155,11 @@ function fail(message) {
 
 function update() {
   drawCrop();
-  try { preview(); plan(); }
-  catch (e) { clearTimeout(timer); worker?.terminate(); worker = null; blankPlan(); noPlan(e.message); }
+  try { preview(); }
+  catch (e) { if (state.scan.slices.length < 2) { noTissue(e); return; } blankPlan(); }      // other slices of the range may hold tissue
+  try { plan(); } catch (e) { noTissue(e); }
 }
+function noTissue(e) { clearTimeout(timer); worker?.terminate(); worker = null; blankPlan(); noPlan(e.message); }
 
 function open(scan, label) {
   const n = scan.slices.length, series = n > 1;
@@ -234,7 +241,12 @@ for (const id of ["#file", "#dir"]) $(id).addEventListener("change", (e) => { re
 const drop = $("#drop");
 for (const t of ["dragenter", "dragover"]) addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); });
 for (const t of ["dragleave", "drop"]) addEventListener(t, () => drop.classList.remove("over"));
-addEventListener("drop", async (e) => { e.preventDefault(); const files = await dropped(e.dataTransfer.items).catch(() => null); files ? readFiles(files) : fail("This folder couldn't be read. Try Open a folder instead."); });
+addEventListener("drop", async (e) => {
+  e.preventDefault();
+  const box = e.target.closest?.("#calibrate, #compare")?.querySelector(".drop input");
+  if (box) { box.files = e.dataTransfer.files; box.dispatchEvent(new Event("change")); return; }      // that section's own scan
+  const files = await dropped(e.dataTransfer.items).catch(() => null); files ? readFiles(files) : fail("This folder couldn't be read. Try Open a folder instead.");
+});
 
 $("#slab").addEventListener("input", () => { if (state.scan) { syncRange(); update(); } });
 $("#from").addEventListener("input", (e) => { state.from = +e.target.value - 1; state.to = Math.max(state.to, state.from); show(state.from); plan(); });
@@ -307,7 +319,7 @@ function drawPads() {
       Object.assign(input, { type: "text", inputMode: "text", placeholder: expectedHu(t, fill, cal.kvp).toFixed(0), value: hu === null ? "" : Math.round(hu) });
       input.setAttribute("aria-label", `T${f.tool} ${f.name} at ${100 * fill}% fill, HU`);
       input.addEventListener("input", () => {
-        const text = input.value.trim().replace("−", "-").replace(",", "."), v = text === "" ? null : Number(text), ok = v === null || (Number.isFinite(v) && v >= -1100 && v <= 20000);
+        const text = input.value.trim().replace("−", "-").replace(/\s*HU$/i, "").replace(/^([+-]?\d{1,3})((?:,\d{3})+)$/, (m) => m.replaceAll(",", "")).replace(",", "."), v = text === "" ? null : Number(text), ok = v === null || (Number.isFinite(v) && v >= -1100 && v <= 20000);
         input.classList.toggle("bad", !ok);
         cal.table[t][j] = ok ? v : null;
         judge();
@@ -382,7 +394,7 @@ $("#couponFile").addEventListener("change", async (e) => {
   meta.className = "meta"; meta.textContent = "Reading…";
   try {
     const scan = await readScan(files);
-    Object.assign(cal, { scan, slice: scan.slices.length >> 1, taps: [] });
+    Object.assign(cal, { scan, slice: scan.slices.length >> 1, taps: [], table: FILAMENTS.map(() => COUPON.fills.map(() => null)) });
     const near = VOLTAGES.find((v) => Math.abs(v - scan.kvp) <= 2);
     if (near) { cal.kvp = near; $("#calKvp").value = near; }
     drawPads();
@@ -441,7 +453,7 @@ $("#rescanFile").addEventListener("change", async (e) => {
   if (!files.length) return;
   $("#rescanMeta").className = "meta"; $("#rescanMeta").textContent = "Reading and lining up…";
   try { const scan = await readScan(files); await new Promise((ok) => setTimeout(ok, 30)); recompare = () => showRescan(scan, files.length > 1 ? `${files.length} files` : files[0].name); recompare(); }
-  catch (err) { $("#rescanMeta").className = "meta err"; $("#rescanMeta").textContent = err.message; }
+  catch (err) { recompare = () => { result = null; $("#rescanView").hidden = true; $("#rescanStats tbody").replaceChildren(); $("#rescanCsv").disabled = true; $("#rescanMeta").className = "meta err"; $("#rescanMeta").textContent = err.message; }; recompare(); }
 });
 $("#rescanTry").addEventListener("click", () => {
   recompare = () => {

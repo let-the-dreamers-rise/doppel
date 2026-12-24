@@ -14,7 +14,7 @@ from doppel.materials import FILAMENTS, WATER
 from doppel.physics import effective_mu, mu, spectrum
 from doppel.send import base_url
 from doppel.solve import CHECK_KVP, HU_GRID, Solver
-from doppel.toolpath import realized_fractions
+from doppel.toolpath import body_mask, realized_fractions
 from doppel.u1 import write
 
 TRUE = [0.93, 0.97, 0.86, 1.06]
@@ -139,3 +139,17 @@ def test_send_refuses_unsafe_gcode_and_bad_addresses(printer, tmp_path, capsys):
     for wrong in ("ftp://x", "", "a:b"):
         with pytest.raises(ValueError):
             base_url(wrong)
+
+
+@pytest.mark.parametrize("move", ["G1 Y999 F1000", "G1 X+500 Y50", "G92 X-100", "M109 S200 T7"])
+def test_the_checker_refuses_what_it_cannot_vouch_for(move):
+    report = check("\n".join(["G28", "T0", "M109 S220 T0", "G90", "M83", "G1 X50 Y50 Z1 F3000", move, "PRINT_END"]))
+    assert len(report.problems) == 1
+
+
+def test_both_legs_are_printed_and_the_couch_is_not():
+    hu = np.full((60, 100), -1000.0)
+    hu[10:40, 5:35] = hu[10:38, 60:90] = 40.0
+    hu[50:52, :] = 0.0
+    mask = body_mask(hu)
+    assert mask[20, 20] and mask[20, 75] and not mask[51].any()

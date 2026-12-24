@@ -19,7 +19,7 @@ SM_PRINT_PREEXTRUDE_FILAMENT TIMELAPSE_TAKE_FRAME DEFECT_DETECTION_DETECT PRINT_
 TIMELAPSE_STOP""".split())
 CODES = {"G0", "G1", "G28", "G90", "G91", "G92", "M82", "M83", "M104", "M106", "M107", "M109",
          "M140", "M190", "M204", "M400"}
-WORD = re.compile(r"([A-Z])(-?\d*\.?\d+)")
+WORD = re.compile(r"([A-Z])([+-]?\d*\.?\d+)")
 
 
 @dataclass
@@ -77,8 +77,13 @@ def check(text):
             absolute = True
         elif cmd == "G91":
             absolute = False
+        elif cmd == "G92" and a.keys() & {"X", "Y", "Z"}:
+            bad(n, "G92 moves the origin, so later positions can't be checked")
         elif cmd in ("M104", "M109"):
             t = int(a.get("T", tool if tool is not None else 0))
+            if not 0 <= t <= 3:
+                bad(n, f"toolhead {t} doesn't exist")
+                continue
             temp[t] = a.get("S", 0.0)
             if temp[t] > MAX_NOZZLE_C:
                 bad(n, f"nozzle at {temp[t]:.0f} C, the limit is {MAX_NOZZLE_C} C")
@@ -115,7 +120,7 @@ def check(text):
                     r.x = [min(r.x[0], new["X"]), max(r.x[1], new["X"])]
                     r.y = [min(r.y[0], new["Y"]), max(r.y[1], new["Y"])]
                     r.max_z = max(r.max_z, new["Z"])
-            if not (BED[0] <= new["X"] <= BED[2] and BED[1] <= new["Y"] <= BED[3]) and "X" in a:
+            if not (BED[0] <= new["X"] <= BED[2] and BED[1] <= new["Y"] <= BED[3]) and a.keys() & {"X", "Y"}:
                 bad(n, f"X{new['X']:.1f} Y{new['Y']:.1f} is off the bed")
     if not r.moves:
         r.problems.append("no moves in this file")
