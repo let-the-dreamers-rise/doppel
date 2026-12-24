@@ -1,5 +1,7 @@
 # DOPPEL
 
+![A CT slice of a spine, half as scanned and half as the map of which toolhead prints each cell](figures/cover.jpg)
+
 DOPPEL turns a patient's CT scan into G-code for a four-toolhead printer such as the Snapmaker U1. The print is meant to scan like the patient, and not only at the tube voltage the scan was taken at.
 
 > Research phantom software. It is not a medical device, and nothing it makes is for diagnosis or treatment.
@@ -58,6 +60,8 @@ DOPPEL removes the average offset in spongy bone at every voltage simulated, 100
 
 Run `pip install -e ".[dev]"`, then `python scripts/twin_demo.py`, to get these numbers yourself.
 
+![Simulated error at 80 kVp: one filament against DOPPEL](figures/error.jpg)
+
 ![Twin CT](figures/doppel_twin_ct.png)
 
 ## What is not validated yet
@@ -86,14 +90,14 @@ npm run build
 python3 -m http.server 8766   # then open http://localhost:8766
 ```
 
-then drop a scan or a folder, drag a region if you want one, and download the G-code. Nothing is uploaded.
+then drop a scan or a folder, choose a region if you want one, and download the G-code. Nothing is uploaded.
 
 On the command line:
 
 ```bash
 pip install -e .
 doppel make path/to/dicom_folder -o phantom.gcode --slices 40:46 --crop 180,200,150,150
-doppel make slice.dcm -o phantom.gcode --slab-mm 3
+doppel make web/sample-spine.dcm -o phantom.gcode --slab-mm 3   # the sample slice in this repository
 doppel check phantom.gcode
 ```
 

@@ -121,7 +121,7 @@ function planned({ info, report, blob, error, code }) {
   const v = $("#verdict"), bad = error ?? report.problems[0];
   if (bad) { noPlan(error ?? `This G-code failed its own check (${bad}), so it can't be downloaded.`); return; }
   $("#fSize").textContent = info.sizeMm.map((x) => x.toFixed(x < 10 ? 1 : 0)).join("×");
-  const h = Math.floor(info.minutes / 60), m = Math.round(info.minutes % 60);
+  const total = Math.round(info.minutes), h = Math.floor(total / 60), m = total % 60;
   $("#fTime").textContent = h ? `${h} h ${m} m` : `${m} min`;
   $("#fSwaps").textContent = info.toolChanges.toLocaleString("en");
   $("#heads").replaceChildren(...FILAMENTS.map((f, k) => {
@@ -143,7 +143,7 @@ function suggestCrop() {
   let best = { x: (scan.cols - w) >> 1, y: (scan.rows - w) >> 1 }, share = tissue(best.x, best.y);
   if (share < 0.5) for (let y = 0; y <= scan.rows - w; y += step) for (let x = 0; x <= scan.cols - w; x += step) { const s = tissue(x, y); if (s > share) { share = s; best = { x, y }; } }
   state.crop = { ...best, w, h: w };
-  note(`The whole slice is too big for the U1's ${BED[2] - BED[0]} mm bed, so this starts with a ${FIRST_CROP_MM} mm region. Drag on the scan to choose another.`);
+  note(`The whole slice is too big for the U1's ${BED[2] - BED[0]} mm bed, so this starts with a ${FIRST_CROP_MM} mm region. Choose another on the scan if you like.`);
   update();
 }
 
@@ -262,11 +262,14 @@ $("#whole").addEventListener("click", () => { state.crop = null; $("#notes").rep
 // Drag a region on the scan.
 const frame = $("#frame");
 let start = null;
+// A finger scrolls the page over the scan until "Choose a region" is pressed; a mouse drags right away.
+const choosing = (on) => { frame.classList.toggle("choosing", on); $("#choose").textContent = on ? "Drag on the scan now, or press here to stop" : "Choose a region"; };
+$("#choose").addEventListener("click", () => { choosing(!frame.classList.contains("choosing")); if (frame.classList.contains("choosing")) { $(".tab[data-view=scan]").click(); frame.scrollIntoView({ block: "center", behavior: "smooth" }); } });
 const at = (e) => {
   const r = frame.getBoundingClientRect(), clamp = (v, n) => Math.max(0, Math.min(n, Math.round(v * n)));
   return [clamp((e.clientX - r.left) / r.width, state.scan.cols), clamp((e.clientY - r.top) / r.height, state.scan.rows)];
 };
-frame.addEventListener("pointerdown", (e) => { if (state.scan && e.button === 0) { start = { at: at(e), crop: state.crop }; frame.setPointerCapture(e.pointerId); } });
+frame.addEventListener("pointerdown", (e) => { if (state.scan && e.button === 0 && (e.pointerType !== "touch" || frame.classList.contains("choosing"))) { start = { at: at(e), crop: state.crop }; frame.setPointerCapture(e.pointerId); } });
 frame.addEventListener("pointermove", (e) => {
   if (!start) return;
   const [x, y] = at(e), [a, b] = start.at;
@@ -279,7 +282,7 @@ const finish = (cancelled) => {
   start = null;
   if (cancelled || c === before) { state.crop = before; drawCrop(); return; }
   if (c.w * px < 8 || c.h * px < 8) { state.crop = before; drawCrop(); return; }       // a tap, not a region
-  update();
+  choosing(false); update();
 };
 frame.addEventListener("pointerup", () => finish(false));
 frame.addEventListener("pointercancel", () => finish(true));
@@ -288,6 +291,10 @@ const pick = (selector, act) => document.querySelectorAll(selector).forEach((b) 
   document.querySelectorAll(selector).forEach((x) => { x.classList.toggle("on", x === b); if (x.matches("[role=tab]")) x.setAttribute("aria-selected", x === b); });
   act(b);
 }));
+document.querySelector(".tabs").addEventListener("keydown", (e) => {
+  const tabs = [...document.querySelectorAll(".tab")], step = { ArrowRight: 1, ArrowLeft: -1 }[e.key], i = tabs.indexOf(document.activeElement);
+  if (step && i >= 0) { const next = tabs[(i + step + tabs.length) % tabs.length]; next.focus(); next.click(); }
+});
 pick(".tab", (b) => document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + b.dataset.view)));
 pick(".chip", (b) => { state.kvp = +b.dataset.kvp; if (state.err) { drawError(); drawStats(); } });
 
@@ -321,6 +328,7 @@ function drawPads() {
       input.addEventListener("input", () => {
         const text = input.value.trim().replace("−", "-").replace(/\s*HU$/i, "").replace(/^([+-]?\d{1,3})((?:,\d{3})+)$/, (m) => m.replaceAll(",", "")).replace(",", "."), v = text === "" ? null : Number(text), ok = v === null || (Number.isFinite(v) && v >= -1100 && v <= 20000);
         input.classList.toggle("bad", !ok);
+        input.setAttribute("aria-invalid", !ok);
         cal.table[t][j] = ok ? v : null;
         judge();
       });
@@ -337,12 +345,13 @@ function judge() {
   const list = readings(), v = $("#calVerdict"), cells = document.querySelectorAll("#padTable .density");
   cells.forEach((c) => { c.textContent = "–"; });
   for (const id of ["#calUse", "#calSave"]) $(id).disabled = true;
+  if (document.querySelector("#padTable input.bad")) { v.className = "verdict bad"; v.textContent = "The reading in red isn't a number between −1,100 and 20,000 HU."; return; }
   if (!list.length) { v.className = "verdict"; v.textContent = used.density ? "A calibration is in use." : "No readings yet."; return; }
   const d = densities(list, cal.kvp);
   d.forEach((x, t) => { if (list.some((r) => r[0] === t)) cells[t].textContent = `${(100 * x).toFixed(1)}%`; });
   try { checkDensities(d); } catch (e) { v.className = "verdict bad"; v.textContent = e.message; return; }
   const off = Math.max(...list.map(([t, fill, hu]) => Math.abs(hu - expectedHu(t, fill, cal.kvp, d[t]))));
-  v.className = "verdict ok"; v.textContent = `The readings fit within ${off.toFixed(0)} HU.${off > 40 ? " That is a lot: check the taps, or whether a nozzle clogged." : ""}`;
+  v.className = "verdict ok"; v.textContent = `The readings fit within ${off.toFixed(0)} HU.${off > 40 ? " That is a lot: check the taps, or whether a nozzle clogged." : ""}${used.file && JSON.stringify([used.file.kvp, used.file.readings]) !== JSON.stringify([cal.kvp, list]) ? " These aren't the numbers in use yet." : ""}`;
   for (const id of ["#calUse", "#calSave"]) $(id).disabled = false;
 }
 
@@ -388,12 +397,15 @@ $("#couponDl").addEventListener("click", (e) => {
   w.onerror = () => end("The coupon couldn't be made. Reload the page and try again.");
   w.postMessage({ kind: "coupon" });
 });
+let couponRequest = 0, rescanRequest = 0;      // the file chosen last wins, however long the others take
 $("#couponFile").addEventListener("change", async (e) => {
   const files = usable([...e.target.files]), meta = $("#couponMeta"); e.target.value = "";
   if (!files.length) return;
+  const mine = ++couponRequest;
   meta.className = "meta"; meta.textContent = "Reading…";
   try {
-    const scan = await readScan(files);
+    const scan = await readScan(files, () => mine !== couponRequest);
+    if (mine !== couponRequest) return;
     Object.assign(cal, { scan, slice: scan.slices.length >> 1, taps: [], table: FILAMENTS.map(() => COUPON.fills.map(() => null)) });
     const near = VOLTAGES.find((v) => Math.abs(v - scan.kvp) <= 2);
     if (near) { cal.kvp = near; $("#calKvp").value = near; }
@@ -401,7 +413,7 @@ $("#couponFile").addEventListener("change", async (e) => {
     meta.textContent = `${files.length > 1 ? `${scan.slices.length} slices` : files[0].name}, ${isFinite(scan.kvp) ? `${scan.kvp} kVp` : "no tube voltage in the file"}.${near ? "" : " Pick the tube voltage below."}`;
     $("#couponView").hidden = false; $("#couponSlice").hidden = scan.slices.length < 2; $("#couponSlice").max = scan.slices.length; $("#couponSlice").value = cal.slice + 1;
     drawCoupon();
-  } catch (err) { meta.className = "meta err"; meta.textContent = err.message; }
+  } catch (err) { if (mine !== couponRequest) return; meta.className = "meta err"; meta.textContent = err.message; }
 });
 $("#couponSlice").addEventListener("input", (e) => { cal.slice = +e.target.value - 1; drawCoupon(); });
 $("#tapAgain").addEventListener("click", () => { cal.taps = []; drawCoupon(); });
@@ -451,11 +463,13 @@ function showRescan(scan, label) {
 $("#rescanFile").addEventListener("change", async (e) => {
   const files = usable([...e.target.files]); e.target.value = "";
   if (!files.length) return;
+  const mine = ++rescanRequest;
   $("#rescanMeta").className = "meta"; $("#rescanMeta").textContent = "Reading and lining up…";
-  try { const scan = await readScan(files); await new Promise((ok) => setTimeout(ok, 30)); recompare = () => showRescan(scan, files.length > 1 ? `${files.length} files` : files[0].name); recompare(); }
-  catch (err) { recompare = () => { result = null; $("#rescanView").hidden = true; $("#rescanStats tbody").replaceChildren(); $("#rescanCsv").disabled = true; $("#rescanMeta").className = "meta err"; $("#rescanMeta").textContent = err.message; }; recompare(); }
+  try { const scan = await readScan(files, () => mine !== rescanRequest); await new Promise((ok) => setTimeout(ok, 30)); if (mine !== rescanRequest) return; recompare = () => showRescan(scan, files.length > 1 ? `${files.length} files` : files[0].name); recompare(); }
+  catch (err) { if (mine !== rescanRequest) return; recompare = () => { result = null; $("#rescanView").hidden = true; $("#rescanStats tbody").replaceChildren(); $("#rescanCsv").disabled = true; $("#rescanMeta").className = "meta err"; $("#rescanMeta").textContent = err.message; }; recompare(); }
 });
 $("#rescanTry").addEventListener("click", () => {
+  rescanRequest++;
   recompare = () => {
     const { d } = state;
     showRescan({ slices: d ? [predicted(d, 1)] : [], cols: d?.w, rows: d?.h, pixelMm: d?.cell, kvp: 120 }, "The scan that DOPPEL predicts for this slice, not a real one");
@@ -468,7 +482,22 @@ const sections = ["demo", "calibrate", "compare", "science", "print"].map((id) =
 addEventListener("scroll", () => {
   const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
   const cur = end ? "print" : sections.filter((s) => s.getBoundingClientRect().top < 200).pop()?.id ?? "demo";
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + cur));
+  document.querySelectorAll("nav a").forEach((a) => {
+    const on = a.getAttribute("href") === "#" + cur, nav = a.parentElement;
+    if (on && !a.classList.contains("on")) nav.scrollTo({ left: a.offsetLeft - nav.offsetLeft - 20, behavior: "smooth" });
+    a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current");
+  });
 }, { passive: true });
 
 $("#sample").click();
+
+// The picture at the top sweeps by itself until the visitor takes the slider.
+const wipeAt = $("#wipeAt");
+const wipe = () => $("#wipe").style.setProperty("--cut", `${wipeAt.value}%`);
+let sweeping = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+for (const type of ["pointerdown", "keydown", "input"]) wipeAt.addEventListener(type, () => { sweeping = false; wipe(); });
+requestAnimationFrame(function sweep(t) {
+  if (!sweeping) return;
+  wipeAt.value = 47 + 25 * Math.cos(t / 1430); wipe();
+  requestAnimationFrame(sweep);
+});

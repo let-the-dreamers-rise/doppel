@@ -68,6 +68,8 @@ def read_csv(path):
     """(toolhead, fill, HU) rows from a CSV with the columns toolhead, fill and hu; fill in 0-1 or %."""
     with open(path, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f, skipinitialspace=True))
+    if not rows:
+        raise ValueError(f"{path} holds no readings.")
     out = []
     for n, row in enumerate(rows, 2):
         row = {(k or "").strip().lower(): (v or "").strip() if isinstance(v, str) else "" for k, v in row.items()}
@@ -92,6 +94,8 @@ def load(path):
     try:
         c = json.loads(Path(path).read_text(encoding="utf-8"))
         if c["format"] != FORMAT:
+            raise ValueError
+        if not c["readings"]:
             raise ValueError
         readings, kvp = [(int(t), float(f), float(h)) for t, f, h in c["readings"]], float(c["kvp"])
     except (KeyError, TypeError, ValueError):

@@ -1,5 +1,6 @@
 """Send a file to a printer that runs Moonraker, as the Snapmaker U1 does. It uploads and never starts a print."""
 import json
+import re
 import secrets
 import urllib.error
 import urllib.parse
@@ -17,7 +18,7 @@ def base_url(printer):
         port = u.port
     except ValueError:
         port = -1
-    if u.scheme not in ("http", "https") or not u.hostname or port == -1:
+    if u.scheme not in ("http", "https") or not u.hostname or port == -1 or re.search(r"\s", u.hostname):
         raise ValueError(f"{printer!r} isn't a printer address. Use its IP address, such as 192.168.1.50.")
     host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
     return f"{u.scheme}://{host}:{port or (443 if u.scheme == 'https' else PORT)}"

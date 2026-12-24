@@ -84,7 +84,7 @@ function parse(buffer) {
   if (u16(0x00280100, 16) !== 16 || u16(0x00280002, 1) !== 1) throw new Error("Only 16-bit greyscale CT slices are supported.");
   if (!n || pixels.off + 2 * n > r.b.length) throw new Error("This file is cut short: part of the image is missing.");
   const spacing = nums(0x00280030);
-  if (spacing.length < 2 || !(spacing[0] > 0)) throw new Error("This file has no pixel size, so it can't be printed to scale.");
+  if (spacing.length < 2 || !(spacing[0] > 0 && spacing[1] > 0)) throw new Error("This file has no pixel size, so it can't be printed to scale.");
   if (Math.abs(spacing[0] - spacing[1]) > 0.01 * spacing[0]) throw new Error("Scans with non-square pixels aren't supported.");
 
   const stored = u16(0x00280101, 16), signed = u16(0x00280103, 0) === 1;
@@ -98,8 +98,8 @@ function parse(buffer) {
   }
   const pos = nums(0x00200032), o = nums(0x00200037);
   const [a, b, c, d, e, f] = o.length === 6 ? o : [1, 0, 0, 0, 1, 0];
-  const z = pos.length === 3 ? pos[0] * (b * f - c * e) + pos[1] * (c * d - a * f) + pos[2] * (a * e - b * d) : num(0x00200013, 0);
-  return { rows, cols, hu, pixelMm: spacing[0], sliceMm: num(0x00180050, 1) || 1, kvp: num(0x00180060, NaN), z, series: str(0x0020000e) };
+  const z = pos.length === 3 ? pos[0] * (b * f - c * e) + pos[1] * (c * d - a * f) + pos[2] * (a * e - b * d) : null;
+  return { rows, cols, hu, pixelMm: spacing[0], sliceMm: Math.abs(num(0x00180050, 0)) || 1, kvp: num(0x00180060, 0) || NaN, z, instance: num(0x00200013, null), series: str(0x0020000e) };
 }
 
 // Turn loose slices into one scan: the largest series, sorted along its axis, one per position.
@@ -111,12 +111,17 @@ export function assemble(slices) {
     groups.get(key).push(s);
   }
   const best = [...groups.values()].reduce((a, b) => (b.length > a.length ? b : a));
-  const byPosition = new Map();
-  for (const s of best) byPosition.set(s.z.toFixed(3), s);
-  const list = [...byPosition.values()].sort((a, b) => a.z - b.z);
   const notes = [];
   if (groups.size > 1) notes.push(`${groups.size} series found, using the largest.`);
-  let sliceMm = list[0].sliceMm;
+  let sliceMm = best[0].sliceMm, placed = best;
+  if (best.some((s) => s.z === null)) {              // fall back to the order in the series
+    placed = best.map((s, k) => ({ ...s, z: (s.instance ?? k) * sliceMm }));
+    if (best.length > 1) notes.push(`These slices don't say where they lie, so they are taken as ${sliceMm.toFixed(1)} mm apart.`);
+  }
+  const byPosition = new Map();
+  for (const s of placed) byPosition.set(s.z.toFixed(3), s);
+  const list = [...byPosition.values()].sort((a, b) => a.z - b.z);
+  if (list.length < best.length) notes.push(`${best.length - list.length} slices share a position with another and are left out.`);
   if (list.length > 1) {
     const gaps = list.slice(1).map((s, i) => s.z - list[i].z).sort((a, b) => a - b);
     const m = gaps.length >> 1;

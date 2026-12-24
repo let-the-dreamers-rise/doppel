@@ -1,6 +1,7 @@
 import re
 
 import numpy as np
+import pydicom
 import pytest
 
 import synthetic
@@ -200,9 +201,64 @@ def test_bad_requests_get_a_clear_message(series, tmp_path, capsys, extra, messa
 
 @pytest.mark.parametrize("extra, message", [
     (["--slices", "9:3"], "within 1:3"), (["--slices", "0:2"], "within 1:3"), (["--slices", "two"], "2 whole numbers"),
-    (["--crop", "1,2"], "4 whole numbers"), (["--crop", "0,0,9999,10"], "outside"), (["--slab-mm", "-3"], "above 0"),
+    (["--crop", "1,2"], "4 whole numbers"), (["--crop", "0,0,9999,10"], "outside"), (["--slab-mm", "-3"], "above 0"), (["--slab-mm", "inf"], "above 0"),
+    (["--slab-mm", "nan"], "above 0"), (["--slab-mm", "1000"], "at most 270"), (["--tolerance", "nan"], "0 or more"),
     (["--layer-mm", "2"], "between"), (["-o", "/no/such/folder/x.gcode"], "doesn't exist")])
 def test_a_wrong_option_gets_a_message_and_writes_nothing(series, tmp_path, capsys, extra, message):
     out = tmp_path / "x.gcode"
     assert main(["make", str(series), "-o", str(out), *extra]) == 2
     assert message in capsys.readouterr().err and not out.exists()
+
+
+def edit(folder, change):
+    for f in sorted(folder.iterdir()):
+        ds = pydicom.dcmread(f)
+        change(ds)
+        ds.save_as(f, enforce_file_format=True)
+
+
+@pytest.mark.parametrize("name,value", [("PixelSpacing", None), ("PixelSpacing", [0, 0]), ("Rows", None), ("SamplesPerPixel", 3)])
+def test_a_damaged_header_is_not_a_slice(tmp_path, name, value):
+    synthetic.write(tmp_path, 0.7)
+    edit(tmp_path, lambda ds: setattr(ds, name, value))
+    with pytest.raises(ValueError, match="No CT slices"):
+        ct.load(tmp_path)
+
+
+def test_empty_rescale_and_negative_thickness_fall_back(tmp_path):
+    synthetic.write(tmp_path, 0.7, count=1)
+    whole = ct.load(tmp_path)
+
+    def change(ds):
+        ds.RescaleSlope, ds.SliceThickness = None, -2.0
+    edit(tmp_path, change)
+    scan = ct.load(tmp_path)
+    assert np.array_equal(scan.hu, whole.hu) and scan.slice_mm == 2.0
+
+
+def test_an_image_cut_short_is_refused(tmp_path):
+    synthetic.write(tmp_path, 0.7, count=1)
+    edit(tmp_path, lambda ds: setattr(ds, "PixelData", ds.PixelData[:1000]))
+    with pytest.raises(ValueError, match="couldn't be read"):
+        ct.load(tmp_path)
+
+
+def test_slices_without_positions_take_their_thickness(tmp_path):
+    synthetic.write(tmp_path, 0.7)
+    order = iter([2, 0, 1])
+
+    def change(ds):
+        del ds.ImagePositionPatient
+        ds.InstanceNumber = next(order)
+    edit(tmp_path, change)
+    scan = ct.load(tmp_path)
+    assert len(scan.hu) == 3 and scan.slice_mm == pytest.approx(2.0)
+    assert any("2.0 mm apart" in n for n in scan.notes)
+
+
+def test_checker_wants_a_real_end_and_a_real_speed(series, tmp_path):
+    out = tmp_path / "p.gcode"
+    main(["make", str(series), "-o", str(out)])
+    text = out.read_text()
+    assert "the heaters are never turned off" in check(text.replace("\nPRINT_END", "\n; PRINT_END")).problems
+    assert any("no speed" in p for p in check(text + "\nG1 X100 Y100 F0\n").problems)

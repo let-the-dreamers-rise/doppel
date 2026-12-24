@@ -10,7 +10,7 @@ export const toText = ({ kvp, readings }) => JSON.stringify({ format: FORMAT, ve
 export function fromText(text) {
   let c;
   try { c = JSON.parse(text); } catch { c = null; }
-  if (c?.format !== FORMAT || !Array.isArray(c.readings) || !c.readings.every((r) => Array.isArray(r) && r.length === 3 && r.every(Number.isFinite))) throw new Error("This isn't a DOPPEL calibration file.");
+  if (c?.format !== FORMAT || !Array.isArray(c.readings) || !c.readings.length || !c.readings.every((r) => Array.isArray(r) && r.length === 3 && r.every(Number.isFinite))) throw new Error("This isn't a DOPPEL calibration file.");
   checkDensities(densities(c.readings, c.kvp));
   return { kvp: c.kvp, readings: c.readings };
 }

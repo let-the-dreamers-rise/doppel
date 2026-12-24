@@ -19,16 +19,23 @@
 
 <main>
 <section class="hero">
+  <div>
   <p class="eyebrow">For the Snapmaker U1 · four toolheads · research phantoms</p>
   <h1>Print the scan.<br><em>It scans back.</em></h1>
   <p class="lede">Drop in a CT scan. DOPPEL mixes TPU, PLA, bone-like hydroxyapatite and radiopaque bismuth, line by line, so the print is designed to read like the patient on a CT scanner. Not just at one tube voltage, but at 80 and 120 kVp. Simulated so far, not yet printed. Nothing leaves your browser.</p>
   <div class="ramp"><span>air</span><i></i><span>cortical bone</span></div>
+  </div>
+  <figure class="wipe" id="wipe">
+    <div><img src="hero-scan.png" width="128" height="128" alt="CT slice of a spine"><img src="hero-plan.png" width="128" height="128" alt="The same slice as a map of which toolhead prints each cell"></div>
+    <input type="range" id="wipeAt" min="0" max="100" step="any" value="50" aria-label="Slide between the scan and the toolhead plan">
+    <figcaption><span>the scan</span><span>which toolhead prints it</span></figcaption>
+  </figure>
 </section>
 
 <section id="demo" class="demo">
   <aside class="panel">
     <h2>Your scan</h2>
-    <p class="muted">CT slices as uncompressed DICOM: one file, or a whole folder. Nothing is uploaded.</p>
+    <p class="muted">CT slices as uncompressed DICOM, the files a CT scanner saves: one file, or a whole folder. Nothing is uploaded.</p>
     <label class="drop" id="drop"><input type="file" id="file" multiple aria-label="Choose DICOM files"><b>Drop a scan or a folder</b><span>or click to choose files</span></label>
     <div class="row"><button class="ghost" id="sample">Sample spine</button><button class="ghost" id="folder">Open a folder</button><input type="file" id="dir" webkitdirectory hidden></div>
     <div id="meta" class="meta" role="status"></div>
@@ -40,7 +47,8 @@
       <label>Last slice <output id="toOut"></output><input type="range" id="to" min="1" value="1"></label>
     </div>
     <label id="slabRow">Printed thickness <output id="slabOut"></output><input type="range" id="slab" min="1" max="20" step="0.2" value="3"></label>
-    <p class="muted small">Drag on the scan to print only a region. <button class="link" id="whole" hidden>Use the whole body</button></p>
+    <button class="ghost touch" id="choose">Choose a region</button>
+    <p class="muted small"><span class="mouse">Drag on the scan to print only a region. </span><button class="link" id="whole" hidden>Use the whole body</button></p>
 
     <div class="job" id="job" aria-live="polite">
       <div class="facts"><div><b id="fSize">–</b><span>size, mm</span></div><div><b id="fTime">–</b><span>print time*</span></div><div><b id="fSwaps">–</b><span>tool changes</span></div></div>
@@ -59,20 +67,21 @@
       <button class="tab" role="tab" aria-selected="false" data-view="error">Error vs patient</button>
     </div>
     <div class="views">
-      <figure class="view on" id="v-scan"><div class="frame" id="frame"><canvas id="cScan"></canvas><div class="crop" id="crop" hidden><span id="cropTag"></span></div></div>
+      <figure class="view on" id="v-scan"><div class="frame" id="frame"><canvas id="cScan" role="img" aria-label="The CT slice, with the chosen region"></canvas><div class="crop" id="crop" hidden><span id="cropTag"></span></div></div>
         <figcaption><span>Patient CT, window −250 to 1,250 HU<span id="sliceTxt" hidden>. Slice <output id="sliceOut"></output></span></span><input type="range" id="slice" min="1" value="1" aria-label="Slice" hidden></figcaption></figure>
-      <figure class="view" id="v-tools"><canvas id="cTools"></canvas>
+      <figure class="view" id="v-tools"><canvas id="cTools" role="img" aria-label="Map of which toolhead prints each cell"></canvas>
         <ul class="legend" id="legend"></ul>
         <figcaption><span>One toolhead per cell. Brightness is how much filament it gets. Layer <output id="layerOut">1</output></span><input type="range" id="layer" min="0" max="14" value="0" aria-label="Layer"></figcaption></figure>
       <div class="view pair" id="v-error">
         <div class="seg"><button class="chip on" data-kvp="0">80 kVp</button><button class="chip" data-kvp="1">120 kVp</button></div>
-        <figure><canvas id="cErrS"></canvas><figcaption>One filament, set to match 120 kVp</figcaption></figure>
-        <figure><canvas id="cErrD"></canvas><figcaption>DOPPEL</figcaption></figure>
+        <figure><canvas id="cErrS" role="img" aria-label="Error map of a one-filament print"></canvas><figcaption>One filament, set to match 120 kVp</figcaption></figure>
+        <figure><canvas id="cErrD" role="img" aria-label="Error map of the DOPPEL print"></canvas><figcaption>DOPPEL</figcaption></figure>
         <div class="cbar"><span>−200 HU</span><i></i><span>+200 HU</span></div>
         <button class="ghost wide" id="saveDicom" disabled>Save the predicted scan (DICOM)</button>
       </div>
     </div>
     <div class="tablewrap"><table class="stats" id="stats"><thead><tr><th>Region</th><th>Cells</th><th>One filament<br>bias · mean abs.</th><th>DOPPEL<br>bias · mean abs.</th></tr></thead><tbody></tbody></table></div>
+    <p class="muted small"><b>HU</b> is a CT scan's brightness scale: air is −1,000, water 0, dense bone about 1,900. <b>kVp</b> is the X-ray tube's voltage.</p>
     <p class="muted small">Error of the planned print against the patient at the tube voltage picked under Error vs patient, for the slice on screen. It comes from the material model with the real toolhead plan and 0.5 mm scanner blur. It leaves out beam hardening, so one filament looks worse here than in the full CT simulation below.</p>
   </div>
 </section>
@@ -99,7 +108,7 @@
     <div class="stage">
       <div class="views tight" id="couponView" hidden>
         <p class="tapnote" id="tapNote"></p>
-        <div class="frame" id="couponFrame"><canvas id="cCoupon"></canvas><svg id="pads" aria-hidden="true"></svg></div>
+        <div class="frame" id="couponFrame"><canvas id="cCoupon" role="img" aria-label="Scan of the calibration coupon"></canvas><svg id="pads" aria-hidden="true"></svg></div>
         <figcaption><button class="link" id="tapAgain">Start the taps again</button><input type="range" id="couponSlice" min="1" value="1" aria-label="Coupon slice"></figcaption>
       </div>
       <div class="tablewrap"><table class="stats" id="padTable"><thead><tr><th>Toolhead</th><th>100% fill, HU</th><th>60% fill, HU</th><th>30% fill, HU</th><th>Prints at</th></tr></thead><tbody></tbody></table></div>
@@ -120,9 +129,9 @@
     </aside>
     <div class="stage">
       <div class="views tight trio" id="rescanView" hidden>
-        <figure><canvas id="cWant"></canvas><figcaption>Patient</figcaption></figure>
-        <figure><canvas id="cGot"></canvas><figcaption>Print, lined up</figcaption></figure>
-        <figure><canvas id="cDiff"></canvas><figcaption>Difference</figcaption></figure>
+        <figure><canvas id="cWant" role="img" aria-label="The patient's slice"></canvas><figcaption>Patient</figcaption></figure>
+        <figure><canvas id="cGot" role="img" aria-label="The print's scan, lined up"></canvas><figcaption>Print, lined up</figcaption></figure>
+        <figure><canvas id="cDiff" role="img" aria-label="Difference between the print and the patient"></canvas><figcaption>Difference</figcaption></figure>
         <div class="cbar"><span>−200 HU</span><i></i><span>+200 HU</span></div>
       </div>
       <div class="tablewrap"><table class="stats" id="rescanStats"><thead><tr><th>Region</th><th>Cells</th><th>Bias</th><th>Mean abs. error</th><th>Within 50 HU</th></tr></thead><tbody></tbody></table></div>
@@ -140,6 +149,7 @@
       <p>DOPPEL fits the whole curve. It uses the fewest filaments that stay within 20 HU of the patient at 80, 100, 120 and 140 kVp, with the rest of the voxel left as air. Muscle takes PLA alone; spongy bone takes PLA and hydroxyapatite. The U1 lays them with separate toolheads, so residue from a dense filler doesn't end up in the other filaments.</p>
     </div>
     <div class="nums">
+      <p class="muted small">Simulated, not measured on a print:</p>
       <div><b>+61 → 0</b><span>HU, average offset in spongy bone at 80 kVp<br>one filament → DOPPEL</span></div>
       <div><b>−570 → −23</b><span>HU, cortical bone at 120 kVp<br>(material model)</span></div>
       <div><b>11 vs 10</b><span>HU, mean error in soft tissue at 80 kVp: no gain there over one filament</span></div>

@@ -20,6 +20,7 @@ export function check(chunks) {
       if (!homed) bad("move before homing");
       if (pos.Z < 0 || pos.Z > MAX_Z_MM) bad(`Z ${pos.Z.toFixed(2)} is outside the printer`);
       if (("X" in a || "Y" in a) && (pos.X < BED[0] || pos.X > BED[2] || pos.Y < BED[1] || pos.Y > BED[3])) bad(`X${pos.X.toFixed(1)} Y${pos.Y.toFixed(1)} is off the bed`);
+      if (feed <= 0) bad("a move with no speed");
       if (feed / 60 > 500) bad(`speed ${(feed / 60).toFixed(0)} mm/s is over 500`);
       if (a.E) {
         if (tool === null || temp[tool] < 170) { bad(`extrusion with toolhead ${tool} cold`); continue; }

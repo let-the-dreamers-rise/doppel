@@ -69,7 +69,7 @@ output { font-size: 12px; color: var(--muted); float: right; }
 .view.on { display: block; }
 [hidden] { display: none !important; }
 .view canvas { width: 100%; max-width: 620px; max-height: 70vh; object-fit: contain; display: block; margin: 0 auto; image-rendering: pixelated; border-radius: 12px; }
-.frame { position: relative; width: min(100%, 620px); margin: 0 auto; touch-action: none; cursor: crosshair; user-select: none; }
+.frame { position: relative; width: min(100%, 620px); margin: 0 auto; touch-action: pan-y pinch-zoom; cursor: crosshair; user-select: none; }
 .frame canvas { max-height: none; }
 .crop { position: absolute; border: 1.5px solid var(--xray); border-radius: 3px; box-shadow: 0 0 0 9999px #0009; pointer-events: none; }
 .frame { overflow: hidden; border-radius: 12px; }
@@ -147,3 +147,17 @@ select, .stats input { background: #070b0d; color: var(--ink); border: 1px solid
 @media (max-width: 560px) { .trio { grid-template-columns: 1fr 1fr; } .trio figure:last-of-type { grid-column: 1 / -1; } .stats input { min-width: 64px; padding: 8px 6px; } }
 
 #couponFrame { touch-action: manipulation; }
+.frame.choosing { touch-action: none; outline: 2px solid var(--xray); }
+.touch { display: none; }
+@media (any-pointer: coarse) { .touch { display: block; } }
+@media (hover: none) { .mouse { display: none; } }
+.hero { max-width: none; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 64px); align-items: center; }
+.hero h1 { font-size: clamp(48px, 7vw, 118px); }
+.wipe { margin: 0; --cut: 50%; }
+.wipe div { position: relative; aspect-ratio: 1; border-radius: 24px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 30px 90px #5ce1e61f; }
+.wipe img { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.wipe img + img { clip-path: inset(0 0 0 var(--cut)); }
+.wipe div::after { content: ""; position: absolute; inset: 0 auto 0 var(--cut); width: 2px; margin-left: -1px; background: var(--xray); box-shadow: 0 0 18px var(--xray); }
+.wipe input { margin: 14px 0 0; }
+.wipe figcaption { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; }
+@media (max-width: 1000px) { .hero { grid-template-columns: minmax(0, 1fr); } .wipe { max-width: 520px; } }

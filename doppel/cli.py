@@ -1,6 +1,7 @@
 """Command line: `doppel make` turns a CT scan into U1 G-code, `doppel check` inspects G-code,
 `doppel coupon` and `doppel calibrate` fit the filaments, `doppel send` uploads to the printer."""
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from .materials import FILAMENTS
 from .send import send
 from .solve import Solver
 from .toolpath import body_mask, dither, layer_index, realized_fractions, resample
-from .u1 import FILAMENT_AREA, PrintSettings, write
+from .u1 import FILAMENT_AREA, MAX_Z_MM, PrintSettings, write
 
 
 def _numbers(text, sep, count, option):
@@ -27,12 +28,12 @@ def _numbers(text, sep, count, option):
 
 
 def make(args):
-    if args.slab_mm is not None and args.slab_mm <= 0:
-        raise ValueError("--slab-mm must be above 0.")
+    if args.slab_mm is not None and not 0 < args.slab_mm <= MAX_Z_MM:
+        raise ValueError("--slab-mm must be above 0 and at most 270, the U1's height.")
     if not 0.08 <= args.layer_mm <= 0.28:
         raise ValueError("--layer-mm must be between 0.08 and 0.28 for the U1's 0.4 mm nozzle.")
-    if args.base_layers < 0 or args.tolerance < 0:
-        raise ValueError("--base-layers and --tolerance can't be negative.")
+    if args.base_layers < 0 or not 0 <= args.tolerance < math.inf:
+        raise ValueError("--base-layers and --tolerance need numbers of 0 or more.")
     if not Path(args.out).resolve().parent.is_dir():
         raise ValueError(f"The folder {Path(args.out).resolve().parent} doesn't exist.")
     density = calibrate.load(args.calibration) if args.calibration else 1.0

@@ -44,11 +44,23 @@ for (const px of [0.97, 0.21]) {
   same(`3-slice series, ${px} mm pixels`, dir, {}, []);
 }
 
+// A series whose slices don't say where they lie: both take the slice thickness and say so.
+const bare = join(tmp, "bare");
+execFileSync(python, ["-c", `import sys, pathlib, pydicom
+sys.path.insert(0, "tests")
+import synthetic
+synthetic.write(sys.argv[1], 0.7)
+for k, f in enumerate(sorted(pathlib.Path(sys.argv[1]).iterdir())):
+    ds = pydicom.dcmread(f); del ds.ImagePositionPatient; ds.InstanceNumber = 3 - k; ds.save_as(f, enforce_file_format=True)`, bare], { cwd: root });
+same("3-slice series without positions", bare, {}, []);
+assert.match(assemble(files(bare).map(read)).notes.join(), /2\.0 mm apart/);
+
 // The checker has to notice trouble.
 const good = js(sample, { slab: 1 }).chunks.join("");
 assert.match(check([good.replace(/G0 X\d+/, "G0 X999")]).problems.join(), /off the bed/);
 assert.match(check([good.replace("PRINT_END", "")]).problems.join(), /never turned off/);
 assert.match(check([good.replace(/M10[49].*\n/g, "")]).problems.join(), /cold/);
+assert.match(check([good.replace(/F\d+/, "F0")]).problems.join(), /no speed/);
 assert.throws(() => place(400, 100, true), /doesn't fit/);
 
 // The mask keeps the body and drops the couch, but keeps air pockets inside the body.

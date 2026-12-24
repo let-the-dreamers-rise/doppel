@@ -45,6 +45,7 @@ def check(text):
     absolute, homed, tool, feed = True, False, None, 1500.0
     temp, bed = [0.0] * 4, 0.0
     pulled = [0.0] * 4
+    ended = False
 
     def bad(n, msg):
         if len(r.problems) < 50:
@@ -57,6 +58,7 @@ def check(text):
             continue
         cmd = line.split()[0]
         if cmd in MACROS:
+            ended |= cmd == "PRINT_END"
             continue
         if re.fullmatch(r"T\d+", cmd):
             t = int(cmd[1:])
@@ -96,6 +98,8 @@ def check(text):
             feed = a.get("F", feed)
             if feed / 60 > MAX_SPEED_MM_S:
                 bad(n, f"speed {feed / 60:.0f} mm/s is over {MAX_SPEED_MM_S:.0f}")
+            if feed <= 0:
+                bad(n, "a move with no speed")
             new = {k: (a[k] if absolute else pos[k] + a[k]) if k in a else pos[k] for k in pos}
             if not homed:
                 bad(n, "move before homing")
@@ -124,6 +128,6 @@ def check(text):
                 bad(n, f"X{new['X']:.1f} Y{new['Y']:.1f} is off the bed")
     if not r.moves:
         r.problems.append("no moves in this file")
-    if any(t > 0 for t in temp) and "PRINT_END" not in text:
+    if any(t > 0 for t in temp) and not ended:
         r.problems.append("the heaters are never turned off")
     return r
