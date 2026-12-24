@@ -1,5 +1,5 @@
 {
-  "buildCommand": "npm run build && mkdir -p public && cp -r index.html styles.css ../figures/cover.jpg dist sample-spine.dcm doppel_twin_ct.png hero-scan.png hero-plan.png public/",
+  "buildCommand": "npm run build && mkdir -p public && cp -r index.html styles.css logo.svg ../figures/cover.jpg dist sample-spine.dcm doppel_twin_ct.png hero-scan.png hero-plan.png public/",
   "outputDirectory": "public",
   "framework": null
 }

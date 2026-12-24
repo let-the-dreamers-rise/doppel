@@ -1,4 +1,4 @@
-# DOPPEL
+# <img src="web/logo.svg" width="30" alt=""> DOPPEL
 
 ![A CT slice of a spine, half as scanned and half as the map of which toolhead prints each cell](figures/cover.jpg)
 
